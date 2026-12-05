@@ -10,7 +10,7 @@ import {
   Wrench, Clock, RefreshCw, Save, CheckCircle2, AlertTriangle, History,
   FileDown, FileSpreadsheet, Image as ImageIcon, Upload, Truck, Calendar,
   Users, X, Loader2, Search, ExternalLink, FileCheck, ClipboardList, Send,
-  ThumbsUp, Ban, Undo2, Package, Pencil, Plus, Layers,
+  ThumbsUp, Ban, Undo2, Package, Pencil, Plus, Layers, Trash2, RotateCcw, PackageCheck, GitCompare,
 } from 'lucide-react';
 import {
   BarChart, Bar, PieChart, Pie, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, Legend,
@@ -34,6 +34,7 @@ interface Janela {
   ativo: string;
   autor_nome: string;
   data_registro: string;
+  ciclo?: string;
 }
 
 interface Resposta {
@@ -53,6 +54,27 @@ interface Resposta {
   confirmado_por: string;
   confirmado_em: string;
   termo_texto: string;
+  // Ciclo de levantamento ("1", "2", ...). Cada ciclo tem uma resposta por escola.
+  ciclo: string;
+  // JSON com o pendente do ciclo anterior no momento da resposta (base de comparação).
+  pendente_anterior: string;
+}
+
+interface Ciclo {
+  id: string;
+  numero: string;
+  descricao: string;
+  autor_nome: string;
+  data_registro: string;
+}
+
+// O que faltava atender da escola no último ciclo em que ela respondeu.
+interface PendenteAnterior {
+  ciclo: string;
+  resposta_id: string;
+  solicitado: Record<string, number>;
+  atendido: Record<string, number>;
+  pendente: Record<string, number>;
 }
 
 // Decisão de atendimento de uma escola em um lote (aba Reforma_FUNAP_Atendimentos).
@@ -79,6 +101,11 @@ interface Atendimento {
   logistica_atualizada_em: string;
   secomse_enviado_em: string;
   secomse_registrado_por: string;
+  // A escola acusa que o transporte levou e trouxe os itens (data do atendimento).
+  recebimento_data: string;
+  recebimento_obs: string;
+  recebimento_por: string;
+  recebimento_em: string;
 }
 
 interface HistoricoItem {
@@ -96,6 +123,7 @@ interface HistoricoItem {
 interface Capacidade {
   id: string;
   lote: string;
+  ciclo: string;
   cja05_carteiras: string;
   cja05_cadeiras: string;
   cja06_carteiras: string;
@@ -163,7 +191,7 @@ const FORM_INITIAL = { cja05_carteiras: '', cja05_cadeiras: '', cja06_carteiras:
 const TABS: { id: Tab; label: string; icon: React.ReactNode; roles: string[] }[] = [
   { id: 'preencher', label: 'Preencher', icon: <Wrench size={16} />, roles: ['school_manager'] },
   { id: 'respostas', label: 'Respostas', icon: <Users size={16} />, roles: ['regional_admin', 'supervisor', 'dirigente'] },
-  { id: 'janela', label: 'Prazo de Preenchimento', icon: <Calendar size={16} />, roles: ['regional_admin'] },
+  { id: 'janela', label: 'Prazo e Ciclos', icon: <Calendar size={16} />, roles: ['regional_admin'] },
   { id: 'relatorio', label: 'Relatório FUNAP', icon: <FileDown size={16} />, roles: ['regional_admin'] },
 ];
 
@@ -319,6 +347,20 @@ export default function ReformaFunap() {
   // Lote exibido/exportado no Relatório FUNAP (null = todos, separados por lote).
   const [loteRelatorio, setLoteRelatorio] = useState<number | null>(null);
   const [savingCapacidade, setSavingCapacidade] = useState(false);
+  const [excluindoLote, setExcluindoLote] = useState(false);
+
+  // ── Ciclos de levantamento ────────────────────────────────────────────
+  const [ciclos, setCiclos] = useState<Ciclo[]>([]);
+  const [cicloAtual, setCicloAtual] = useState(1);
+  // Ciclo exibido na aba Respostas (null = o vigente).
+  const [cicloSelecionado, setCicloSelecionado] = useState<number | null>(null);
+  const [novoCicloModal, setNovoCicloModal] = useState<{ descricao: string; data_inicio: string; data_fim: string } | null>(null);
+  const [savingCiclo, setSavingCiclo] = useState(false);
+  // Escola: pendente do ciclo anterior (ponto de partida do formulário).
+  const [pendenteAnterior, setPendenteAnterior] = useState<PendenteAnterior | null>(null);
+  // Escola: confirmação de recebimento (transporte levou e trouxe os itens).
+  const [recebimentoModal, setRecebimentoModal] = useState<{ atendimento: Atendimento; data: string; obs: string; declaracao: boolean } | null>(null);
+  const [savingRecebimento, setSavingRecebimento] = useState(false);
 
   const [form, setForm] = useState(FORM_INITIAL);
   const [janelaForm, setJanelaForm] = useState({ data_inicio: '', data_fim: '', ativo: true });
@@ -370,8 +412,11 @@ export default function ReformaFunap() {
     if (!userRole) return;
     fetchJanela();
     fetchRespostas();
+    fetchCiclos();
     if (isAdmin) { fetchJanelas(); fetchLinkPlanilha(); }
-    if (isAdmin || isReadOnlyViewer) { fetchCapacidade(); fetchAtendimentos(); }
+    if (isAdmin || isReadOnlyViewer) fetchCapacidade();
+    fetchAtendimentos();
+    if (isSchoolManager) fetchPendenteAnterior();
     if (isSchoolManager) setActiveTab('preencher');
     else if (isAdmin || isReadOnlyViewer) setActiveTab('respostas');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -398,9 +443,11 @@ export default function ReformaFunap() {
     });
   }, [janela]);
 
+  // Formulário da escola: a resposta do ciclo vigente; se ainda não respondeu
+  // neste ciclo, já vem com o que falta atender do ciclo anterior (editável).
   useEffect(() => {
     if (!userSchoolId) return;
-    const minhaResposta = respostas.find(r => r.escola_id === userSchoolId);
+    const minhaResposta = respostas.find(r => r.escola_id === userSchoolId && Number(r.ciclo || 1) === cicloAtual);
     if (minhaResposta) {
       setForm({
         cja05_carteiras: minhaResposta.cja05_carteiras || '',
@@ -408,8 +455,12 @@ export default function ReformaFunap() {
         cja06_carteiras: minhaResposta.cja06_carteiras || '',
         cja06_cadeiras: minhaResposta.cja06_cadeiras || '',
       });
+    } else if (pendenteAnterior) {
+      setForm(Object.fromEntries(CAMPOS_QTD.map(c => [c, String(pendenteAnterior.pendente[c] ?? 0)])) as typeof FORM_INITIAL);
+    } else {
+      setForm(FORM_INITIAL);
     }
-  }, [respostas, userSchoolId]);
+  }, [respostas, userSchoolId, cicloAtual, pendenteAnterior]);
 
   async function invoke(action: string, payload: Record<string, unknown> = {}) {
     const { data, error } = await supabase.functions.invoke('reforma-funap', {
@@ -463,6 +514,7 @@ export default function ReformaFunap() {
     try {
       const data = await invoke('obter_janela');
       setJanela(data?.janela || null);
+      if (data?.ciclo_atual) setCicloAtual(Number(data.ciclo_atual) || 1);
     } catch (e) {
       console.error('Erro ao carregar prazo:', e);
     }
@@ -474,6 +526,107 @@ export default function ReformaFunap() {
       setJanelas(Array.isArray(data) ? data : []);
     } catch (e) {
       console.error('Erro ao carregar histórico de prazos:', e);
+    }
+  };
+
+  const fetchCiclos = async () => {
+    try {
+      const data = await invoke('listar_ciclos');
+      setCiclos(Array.isArray(data?.ciclos) ? data.ciclos : []);
+      if (data?.atual) setCicloAtual(Number(data.atual) || 1);
+    } catch (e) {
+      console.error('Erro ao carregar ciclos:', e);
+    }
+  };
+
+  const fetchPendenteAnterior = async () => {
+    try {
+      const data = await invoke('obter_pendente_anterior');
+      setPendenteAnterior(data?.pendente || null);
+    } catch (e) {
+      console.error('Erro ao carregar pendente do ciclo anterior:', e);
+    }
+  };
+
+  const handleNovoCiclo = async () => {
+    if (!novoCicloModal) return;
+    if (!novoCicloModal.data_inicio || !novoCicloModal.data_fim) {
+      alert('Informe o início e o fim do prazo de preenchimento.');
+      return;
+    }
+    if (!confirm(`Iniciar o Ciclo ${cicloAtual + 1}? Todas as escolas terão que responder o formulário de novo. As respostas dos ciclos anteriores ficam guardadas para comparação.`)) return;
+    setSavingCiclo(true);
+    try {
+      await invoke('novo_ciclo', {
+        descricao: novoCicloModal.descricao,
+        data_inicio: new Date(novoCicloModal.data_inicio).toISOString(),
+        data_fim: new Date(novoCicloModal.data_fim).toISOString(),
+      });
+      await Promise.all([fetchCiclos(), fetchJanela(), fetchJanelas()]);
+      setCicloSelecionado(null);
+      setLoteSelecionado(null);
+      setNovoCicloModal(null);
+      alert('Novo ciclo iniciado. As escolas já podem responder dentro do prazo definido.');
+    } catch (e: any) {
+      alert('Erro ao iniciar o ciclo: ' + e.message);
+    } finally {
+      setSavingCiclo(false);
+    }
+  };
+
+  const handleExcluirLote = async (lote: number) => {
+    const doLote = atendimentos.filter(a => Number(a.lote) === lote);
+    const atendidas = doLote.filter(a => a.atendimento === 'ATENDIDA').length;
+    const msg = `Excluir o Lote ${lote}?\n\n`
+      + `A capacidade cadastrada e as decisões de ${doLote.length} escola(s) neste lote`
+      + `${atendidas ? ` (${atendidas} marcada(s) como atendida(s))` : ''} deixam de valer. `
+      + 'Os registros ficam guardados na planilha como excluídos.';
+    if (!confirm(msg)) return;
+    const motivo = prompt('Motivo da exclusão (opcional):', 'Lote cadastrado por engano') ?? '';
+    setExcluindoLote(true);
+    try {
+      await invoke('excluir_lote', { lote, motivo });
+      await Promise.all([fetchCapacidade(), fetchAtendimentos()]);
+      setLoteSelecionado(null);
+      setLoteRelatorio(null);
+      alert(`Lote ${lote} excluído.`);
+    } catch (e: any) {
+      alert('Erro ao excluir o lote: ' + e.message);
+    } finally {
+      setExcluindoLote(false);
+    }
+  };
+
+  const handleConfirmarRecebimento = async () => {
+    if (!recebimentoModal) return;
+    setSavingRecebimento(true);
+    try {
+      await invoke('confirmar_recebimento', {
+        atendimento_id: recebimentoModal.atendimento.id,
+        data_atendimento: recebimentoModal.data,
+        observacao: recebimentoModal.obs,
+        declaracao: recebimentoModal.declaracao,
+      });
+      await fetchAtendimentos();
+      setRecebimentoModal(null);
+      alert('Atendimento confirmado. Obrigado!');
+    } catch (e: any) {
+      alert('Erro ao confirmar o atendimento: ' + e.message);
+    } finally {
+      setSavingRecebimento(false);
+    }
+  };
+
+  const handleDesfazerRecebimento = async (a: Atendimento) => {
+    if (!confirm(`Desfazer a confirmação de recebimento de "${a.escola_nome}" no Lote ${a.lote}?`)) return;
+    setSavingEnvioId(a.id);
+    try {
+      await invoke('confirmar_recebimento', { atendimento_id: a.id, desfazer: true });
+      await fetchAtendimentos();
+    } catch (e: any) {
+      alert('Erro ao desfazer: ' + e.message);
+    } finally {
+      setSavingEnvioId(null);
     }
   };
 
@@ -750,10 +903,21 @@ export default function ReformaFunap() {
     }
   };
 
+  // Ciclo exibido nas abas da Regional; as contas da aba Respostas são do ciclo.
+  const cicloView = cicloSelecionado ?? cicloAtual;
+  const numerosCiclos = useMemo(
+    () => Array.from({ length: Math.max(cicloAtual, ...ciclos.map(c => Number(c.numero) || 1)) }, (_, i) => i + 1),
+    [ciclos, cicloAtual]
+  );
+  const respostasDoCiclo = useMemo(
+    () => respostas.filter(r => Number(r.ciclo || 1) === cicloView),
+    [respostas, cicloView]
+  );
+
   const respostasPorEscola = useMemo(() => {
-    const map = new Map(respostas.map(r => [r.escola_id, r]));
+    const map = new Map(respostasDoCiclo.map(r => [r.escola_id, r]));
     return escolas.map(e => ({ escola: e, resposta: map.get(e.id) || null }));
-  }, [escolas, respostas]);
+  }, [escolas, respostasDoCiclo]);
 
   const escolaById = useMemo(() => new Map(escolas.map(e => [e.id, e])), [escolas]);
   const respostaById = useMemo(() => new Map(respostas.map(r => [r.id, r])), [respostas]);
@@ -766,11 +930,26 @@ export default function ReformaFunap() {
     ...Object.keys(capacidades).map(Number),
     ...atendimentos.map(a => Number(a.lote) || 1),
   ), [capacidades, atendimentos]);
-  const lotes = useMemo(() => Array.from({ length: ultimoLote }, (_, i) => i + 1), [ultimoLote]);
-  const loteAtual = loteSelecionado && loteSelecionado <= ultimoLote ? loteSelecionado : ultimoLote;
+  // Cada lote pertence ao ciclo em que foi aberto (sem capacidade = Ciclo 1).
+  const cicloDoLote = (l: number) => Number(capacidades[String(l)]?.ciclo || 1);
+  const lotesDoCiclo = useMemo(
+    () => Array.from({ length: ultimoLote }, (_, i) => i + 1).filter(l => cicloDoLote(l) === cicloView),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ultimoLote, capacidades, cicloView]
+  );
+  // 0 = o ciclo ainda não tem lote aberto.
+  const loteAtual = loteSelecionado && lotesDoCiclo.includes(loteSelecionado)
+    ? loteSelecionado
+    : (lotesDoCiclo[lotesDoCiclo.length - 1] ?? 0);
+  const semLote = loteAtual === 0;
   const capacidadeAtual = capacidades[String(loteAtual)] || null;
-  // O próximo lote só abre depois que o último tem capacidade cadastrada.
-  const podeAbrirNovoLote = !!capacidades[String(ultimoLote)];
+  // O próximo lote só abre depois que o último tem capacidade cadastrada, e
+  // sempre no ciclo vigente.
+  const podeAbrirNovoLote = !!capacidades[String(ultimoLote)] && cicloView === cicloAtual;
+  const podeExcluirLote = !semLote && loteAtual === ultimoLote && loteAtual > 1;
+  // Há lote anterior no mesmo ciclo — só aí faz sentido "atendida em parte antes".
+  const temLoteAnteriorNoCiclo = !semLote && loteAtual > lotesDoCiclo[0];
+  const rotuloLote = semLote ? 'sem lote aberto' : `Lote ${loteAtual}`;
 
   const atendimentosPorResposta = useMemo(() => {
     const map = new Map<string, Atendimento[]>();
@@ -825,7 +1004,7 @@ export default function ReformaFunap() {
     [respostasPorEscola, searchTerm, filtroAtendimento, atendimentosPorResposta, loteAtual]
   );
 
-  const totalRespondido = respostas.length;
+  const totalRespondido = respostasDoCiclo.length;
   const totalPendente = Math.max(0, escolas.length - totalRespondido);
 
   const atendidoNoLote = (lote: number, campo: CampoQtd) =>
@@ -855,7 +1034,7 @@ export default function ReformaFunap() {
     Math.min(restanteNoLote(resposta, campo, loteAtual), saldoDisponivelPara(resposta, campo));
 
   const contagemAtendimento = useMemo(() => {
-    const comItens = respostas.filter(r => totalItens(r) > 0);
+    const comItens = respostasDoCiclo.filter(r => totalItens(r) > 0);
     const situacoes = comItens.map(r => situacaoNoLote(r, loteAtual));
     const aDecidirParcial = comItens.filter(r => situacaoNoLote(r, loteAtual) === 'A_DECIDIR' && atendidaEmLoteAnterior(r, loteAtual)).length;
     const aDecidir = situacoes.filter(s => s === 'A_DECIDIR').length;
@@ -867,7 +1046,7 @@ export default function ReformaFunap() {
       aDecidirNunca: aDecidir - aDecidirParcial,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [respostas, atendimentosPorResposta, loteAtual]);
+  }, [respostasDoCiclo, atendimentosPorResposta, loteAtual]);
 
   // Logística e relatório FUNAP só com os atendimentos marcados como atendidos
   // — "a decidir" e "não será atendida" ficam de fora —, separados por lote.
@@ -891,7 +1070,7 @@ export default function ReformaFunap() {
     type Linha = {
       lote: number; diretoria: string; cie: string; escola: string; endereco: string; codigoBem: string;
       carteiras: string; cadeiras: string; transporte: string;
-      dataPrevista: string; quantidadeViagens: string;
+      dataPrevista: string; quantidadeViagens: string; recebimento: string;
     };
     const linhas: Linha[] = [];
     atendimentosRelatorio.forEach(a => {
@@ -901,13 +1080,14 @@ export default function ReformaFunap() {
       const dataPrevista = a.data_prevista_transporte ? formatDate(a.data_prevista_transporte) : '-';
       const viagens = a.quantidade_viagens || '-';
       const endereco = formatEndereco(escolaById.get(a.escola_id)?.address);
+      const recebimento = a.recebimento_data ? formatDate(a.recebimento_data) : '-';
       const cja05Carteiras = qtdAtendida(a, 'cja05_carteiras');
       const cja05Cadeiras = qtdAtendida(a, 'cja05_cadeiras');
       if (cja05Carteiras > 0 || cja05Cadeiras > 0) {
         linhas.push({
           lote, diretoria: DIRETORIA, cie, escola: a.escola_nome, endereco, codigoBem: 'CJA-05',
           carteiras: String(cja05Carteiras), cadeiras: String(cja05Cadeiras),
-          transporte: transporteLabel, dataPrevista, quantidadeViagens: viagens,
+          transporte: transporteLabel, dataPrevista, quantidadeViagens: viagens, recebimento,
         });
       }
       const cja06Carteiras = qtdAtendida(a, 'cja06_carteiras');
@@ -916,13 +1096,42 @@ export default function ReformaFunap() {
         linhas.push({
           lote, diretoria: DIRETORIA, cie, escola: a.escola_nome, endereco, codigoBem: 'CJA-06',
           carteiras: String(cja06Carteiras), cadeiras: String(cja06Cadeiras),
-          transporte: transporteLabel, dataPrevista, quantidadeViagens: viagens,
+          transporte: transporteLabel, dataPrevista, quantidadeViagens: viagens, recebimento,
         });
       }
     });
     // atendimentosRelatorio já vem ordenado por lote e escola.
     return linhas;
   }, [atendimentosRelatorio, respostaById, escolaById]);
+
+  // ── Comparativo entre ciclos ───────────────────────────────────────────
+  // Por ciclo: escolas que responderam, itens solicitados, decididos como
+  // atendidos (em algum lote), já recebidos (escola confirmou) e pendentes.
+  const comparativoCiclos = useMemo(() => numerosCiclos.map(n => {
+    const doCiclo = respostas.filter(r => Number(r.ciclo || 1) === n);
+    const ids = new Set(doCiclo.map(r => r.id));
+    const atends = atendimentos.filter(a => ids.has(a.resposta_id) && a.atendimento === 'ATENDIDA');
+    const solicitado = doCiclo.reduce((acc, r) => acc + totalItens(r), 0);
+    const atendido = atends.reduce((acc, a) => acc + totalAtendido(a), 0);
+    const recebido = atends.filter(a => a.recebimento_data).reduce((acc, a) => acc + totalAtendido(a), 0);
+    return {
+      ciclo: n,
+      descricao: ciclos.find(c => Number(c.numero) === n)?.descricao || '',
+      respondidas: doCiclo.length,
+      confirmadas: doCiclo.filter(r => r.confirmado === 'TRUE').length,
+      solicitado, atendido, recebido,
+      pendente: Math.max(0, solicitado - atendido),
+    };
+  }), [numerosCiclos, respostas, atendimentos, ciclos]);
+
+  // Resposta da mesma escola no ciclo anterior ao exibido (para comparar).
+  const respostaCicloAnterior = (escolaId: string) => {
+    for (let n = cicloView - 1; n >= 1; n--) {
+      const r = respostas.find(x => x.escola_id === escolaId && Number(x.ciclo || 1) === n);
+      if (r) return r;
+    }
+    return null;
+  };
 
   // ── Relatório Mensal ────────────────────────────────────────────────────
   // Formulário de levantamento (não é um processo com etapas): "no mês" mede
@@ -947,7 +1156,7 @@ export default function ReformaFunap() {
     return new Date(ano, mesNum - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   };
 
-  const totalConfirmado = useMemo(() => respostas.filter(r => r.confirmado === 'TRUE').length, [respostas]);
+  const totalConfirmado = useMemo(() => respostasDoCiclo.filter(r => r.confirmado === 'TRUE').length, [respostasDoCiclo]);
   const totalRespondidoNaoConfirmado = totalRespondido - totalConfirmado;
 
   const situacaoChartData = useMemo(() => [
@@ -956,16 +1165,16 @@ export default function ReformaFunap() {
     { name: 'Pendente', quantidade: totalPendente, color: '#f59e0b' },
   ].filter(d => d.quantidade > 0), [totalConfirmado, totalRespondidoNaoConfirmado, totalPendente]);
 
-  const totaisMobiliario = useMemo(() => respostas.reduce((acc, r) => {
+  const totaisMobiliario = useMemo(() => respostasDoCiclo.reduce((acc, r) => {
     acc.carteiras += Number(r.cja05_carteiras || 0) + Number(r.cja06_carteiras || 0);
     acc.cadeiras += Number(r.cja05_cadeiras || 0) + Number(r.cja06_cadeiras || 0);
     return acc;
-  }, { carteiras: 0, cadeiras: 0 }), [respostas]);
+  }, { carteiras: 0, cadeiras: 0 }), [respostasDoCiclo]);
 
   const relatorioMetrics = useMemo(() => {
     const mes = relatorioMes;
-    const respostasNoMes = respostas.filter(r => r.data_resposta?.startsWith(mes)).length;
-    const confirmacoesNoMes = respostas.filter(r => r.confirmado === 'TRUE' && r.confirmado_em?.startsWith(mes)).length;
+    const respostasNoMes = respostasDoCiclo.filter(r => r.data_resposta?.startsWith(mes)).length;
+    const confirmacoesNoMes = respostasDoCiclo.filter(r => r.confirmado === 'TRUE' && r.confirmado_em?.startsWith(mes)).length;
 
     const [anoSel, mesSelNum] = mes.split('-').map(Number);
     const tendencia = [];
@@ -973,13 +1182,13 @@ export default function ReformaFunap() {
       const d = new Date(anoSel, (mesSelNum - 1) - i, 1);
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       const label = d.toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' });
-      const recebidas = respostas.filter(r => r.data_resposta?.startsWith(key)).length;
-      const confirmadas = respostas.filter(r => r.confirmado === 'TRUE' && r.confirmado_em?.startsWith(key)).length;
+      const recebidas = respostasDoCiclo.filter(r => r.data_resposta?.startsWith(key)).length;
+      const confirmadas = respostasDoCiclo.filter(r => r.confirmado === 'TRUE' && r.confirmado_em?.startsWith(key)).length;
       tendencia.push({ mes: label, Respostas: recebidas, Confirmações: confirmadas });
     }
 
     return { respostasNoMes, confirmacoesNoMes, tendencia };
-  }, [relatorioMes, respostas]);
+  }, [relatorioMes, respostasDoCiclo]);
 
   // Relatório Mensal em PDF: mesma técnica já usada nas demais páginas
   // (html2canvas do bloco de cards + gráficos Recharts renderizado no modal + addImage).
@@ -1096,6 +1305,7 @@ export default function ReformaFunap() {
         'TRANSPORTE': l.transporte,
         'DATA PREVISTA PARA TRANSPORTE': l.dataPrevista,
         'QUANTIDADE VIAGENS': l.quantidadeViagens,
+        'ATENDIMENTO CONFIRMADO PELA ESCOLA': l.recebimento,
       })));
       XLSX.utils.book_append_sheet(wb, ws, `Lote ${lote}`);
     });
@@ -1131,12 +1341,22 @@ export default function ReformaFunap() {
     try { antes = JSON.parse(item.dados_antes || '{}'); } catch { /* ignora */ }
     try { depois = JSON.parse(item.dados_depois || '{}'); } catch { /* ignora */ }
 
+    // Registros anteriores aos ciclos não têm "ciclo" — eram todos do Ciclo 1.
+    const noCiclo = ` (Ciclo ${depois.ciclo || antes.ciclo || 1})`;
     if (item.acao === 'criacao') {
-      const resumo = Object.entries(depois).map(([k, v]) => `${CAMPO_LABEL[k] || k}: ${v}`).join(', ');
-      return `Preencheu pela primeira vez — ${resumo}`;
+      const resumo = Object.entries(depois).filter(([k]) => k !== 'ciclo').map(([k, v]) => `${CAMPO_LABEL[k] || k}: ${v}`).join(', ');
+      return `Preencheu${noCiclo} — ${resumo}`;
     }
     // Registros anteriores aos lotes não têm "lote" — eram todos do Lote 1.
-    const noLote = ['secomse', 'atendimento', 'logistica'].includes(item.acao) ? ` (Lote ${depois.lote || 1})` : '';
+    const noLote = ['secomse', 'atendimento', 'logistica', 'recebimento', 'exclusao_lote'].includes(item.acao) ? ` (Lote ${depois.lote || 1})` : '';
+    if (item.acao === 'recebimento') {
+      return depois.recebimento_data
+        ? `Escola confirmou o atendimento${noLote}: o transporte levou e trouxe os itens em ${formatDate(depois.recebimento_data)}${depois.recebimento_obs ? ` — obs.: ${depois.recebimento_obs}` : ''}`
+        : `Desfez a confirmação de recebimento${noLote}`;
+    }
+    if (item.acao === 'exclusao_lote') {
+      return `Lote excluído${noLote} — a decisão "${ATENDIMENTO_LABEL[antes.atendimento ?? ''] ?? antes.atendimento}" deixou de valer${depois.motivo ? ` — motivo: ${depois.motivo}` : ''}`;
+    }
     if (item.acao === 'secomse') {
       return depois.secomse_enviado_em
         ? `Registrou o envio à SECOMSE (contratação do transporte)${noLote} em ${formatDateTime(depois.secomse_enviado_em)}`
@@ -1155,16 +1375,25 @@ export default function ReformaFunap() {
       return `Marcou como "${situacao}"${noLote}`;
     }
     if (item.acao === 'confirmacao') {
-      return 'Confirmou o Termo de Conferência — a quantidade informada não pode mais ser alterada.';
+      return `Confirmou o Termo de Conferência${noCiclo} — a quantidade informada não pode mais ser alterada.`;
     }
     const mudancas = Object.keys(depois)
-      .filter(k => k !== 'lote' && antes[k] !== depois[k])
+      .filter(k => k !== 'lote' && k !== 'ciclo' && antes[k] !== depois[k])
       .map(k => `${CAMPO_LABEL[k] || k}: ${antes[k] ?? '-'} → ${depois[k] ?? '-'}`);
-    const prefixo = item.acao === 'logistica' ? `Atualizou a logística${noLote}` : 'Editou a resposta';
+    const prefixo = item.acao === 'logistica' ? `Atualizou a logística${noLote}` : `Editou a resposta${noCiclo}`;
     return mudancas.length > 0 ? `${prefixo} — ${mudancas.join('; ')}` : `${prefixo} sem alterar os valores.`;
   };
 
-  const minhaResposta = respostas.find(r => r.escola_id === userSchoolId) || null;
+  // Escola: a resposta do ciclo vigente (as anteriores ficam só para consulta).
+  const minhaResposta = respostas.find(r => r.escola_id === userSchoolId && Number(r.ciclo || 1) === cicloAtual) || null;
+  const minhasRespostasAnteriores = respostas
+    .filter(r => r.escola_id === userSchoolId && Number(r.ciclo || 1) < cicloAtual)
+    .sort((a, b) => Number(b.ciclo || 1) - Number(a.ciclo || 1));
+  // Escola: lotes em que foi selecionada (a função só devolve os dela, ATENDIDA).
+  const meusAtendimentos = isSchoolManager
+    ? [...atendimentos].sort((a, b) => Number(b.lote) - Number(a.lote))
+    : [];
+  const hojeLocal = toDatetimeLocal(new Date().toISOString()).slice(0, 10);
   const confirmado = minhaResposta?.confirmado === 'TRUE';
   const quantidadeTotalMinhaResposta = minhaResposta
     ? Number(minhaResposta.cja05_carteiras || 0) + Number(minhaResposta.cja05_cadeiras || 0)
@@ -1207,9 +1436,10 @@ export default function ReformaFunap() {
         <div className="flex gap-2 flex-wrap">
           <button
             onClick={() => {
-              fetchJanela(); fetchRespostas();
+              fetchJanela(); fetchRespostas(); fetchCiclos(); fetchAtendimentos();
               if (isAdmin) { fetchJanelas(); fetchLinkPlanilha(); }
-              if (isAdmin || isReadOnlyViewer) { fetchCapacidade(); fetchAtendimentos(); }
+              if (isAdmin || isReadOnlyViewer) fetchCapacidade();
+              if (isSchoolManager) fetchPendenteAnterior();
             }}
             className="flex items-center gap-2 px-3 py-2 text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors text-sm"
           >
@@ -1344,7 +1574,65 @@ export default function ReformaFunap() {
 
           {/* Aba: Preencher */}
           {activeTab === 'preencher' && isSchoolManager && (
+            <div className="space-y-4">
+            {meusAtendimentos.length > 0 && (
+              <div className="bg-white rounded-xl border border-teal-200 shadow-sm p-5 space-y-3">
+                <div>
+                  <p className="font-bold text-slate-800 text-sm flex items-center gap-2">
+                    <Truck size={16} className="text-teal-600" /> Atendimentos FUNAP da sua escola
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Sua escola foi selecionada para reforma nos lotes abaixo. Depois que o transporte levar e trazer
+                    os itens, confirme o atendimento informando a data.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  {meusAtendimentos.map(a => (
+                    <div key={a.id} className={`rounded-lg border p-3 flex items-start justify-between gap-3 flex-wrap ${
+                      a.recebimento_data ? 'border-emerald-200 bg-emerald-50/50' : 'border-amber-200 bg-amber-50/50'
+                    }`}>
+                      <div className="text-xs text-slate-600 space-y-0.5">
+                        <p className="text-sm font-bold text-slate-800">Lote {a.lote} — {totalAtendido(a)} item(ns)</p>
+                        <p>CJA-05: {a.atend_cja05_carteiras || 0} carteira(s) / {a.atend_cja05_cadeiras || 0} cadeira(s) · CJA-06: {a.atend_cja06_carteiras || 0} carteira(s) / {a.atend_cja06_cadeiras || 0} cadeira(s)</p>
+                        {a.data_prevista_transporte && <p>Data prevista do transporte: <strong>{formatDate(a.data_prevista_transporte)}</strong></p>}
+                        {a.recebimento_data && (
+                          <p className="text-emerald-700">
+                            <CheckCircle2 size={12} className="inline mr-1" />
+                            Atendimento confirmado em <strong>{formatDate(a.recebimento_data)}</strong> por {a.recebimento_por}
+                            {a.recebimento_obs && ` — ${a.recebimento_obs}`}
+                          </p>
+                        )}
+                      </div>
+                      {!a.recebimento_data && (
+                        <button
+                          onClick={() => setRecebimentoModal({ atendimento: a, data: '', obs: '', declaracao: false })}
+                          className="flex items-center gap-1.5 px-3 py-2 bg-teal-600 text-white rounded-lg text-xs font-medium hover:bg-teal-700"
+                        >
+                          <PackageCheck size={14} /> Confirmar atendimento
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-5 space-y-5">
+              {cicloAtual > 1 && (
+                <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 text-xs text-indigo-800 flex items-start gap-2">
+                  <RotateCcw size={16} className="shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Ciclo {cicloAtual} do levantamento.</strong> Responda de novo com a quantidade atual de itens a reformar.
+                    {!minhaResposta && pendenteAnterior && (
+                      <> O formulário já vem com o que ainda <strong>falta atender do Ciclo {pendenteAnterior.ciclo}</strong> ({' '}
+                        {CAMPOS_QTD.reduce((acc, c) => acc + (pendenteAnterior.pendente[c] || 0), 0)} item(ns) de{' '}
+                        {CAMPOS_QTD.reduce((acc, c) => acc + (pendenteAnterior.solicitado[c] || 0), 0)} solicitados) — confira e ajuste se precisar.</>
+                    )}
+                    {' '}Esta resposta vale só para o Ciclo {cicloAtual}; as respostas dos ciclos anteriores não são alteradas.
+                  </span>
+                </div>
+              )}
+
               <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-700 flex items-start gap-2">
                 <AlertTriangle size={16} className="shrink-0 mt-0.5" />
                 <span>
@@ -1458,16 +1746,121 @@ export default function ReformaFunap() {
                 )}
               </div>
             </div>
+
+            {minhasRespostasAnteriores.length > 0 && (
+              <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-5">
+                <p className="font-bold text-slate-800 text-sm flex items-center gap-2 mb-2">
+                  <History size={16} className="text-slate-400" /> Respostas de ciclos anteriores (somente leitura)
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 text-slate-500 uppercase">
+                      <tr>
+                        <th className="text-left p-2">Ciclo</th>
+                        <th className="text-center p-2">CJA-05 (Cart./Cad.)</th>
+                        <th className="text-center p-2">CJA-06 (Cart./Cad.)</th>
+                        <th className="text-center p-2">Solicitado</th>
+                        <th className="text-center p-2">Atendido</th>
+                        <th className="text-left p-2">Respondido em</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {minhasRespostasAnteriores.map(r => {
+                        const atendido = atendimentos.filter(a => a.resposta_id === r.id).reduce((acc, a) => acc + totalAtendido(a), 0);
+                        return (
+                          <tr key={r.id} className="border-t border-slate-100">
+                            <td className="p-2 font-semibold text-slate-700">Ciclo {r.ciclo || 1}</td>
+                            <td className="p-2 text-center">{r.cja05_carteiras || 0} / {r.cja05_cadeiras || 0}</td>
+                            <td className="p-2 text-center">{r.cja06_carteiras || 0} / {r.cja06_cadeiras || 0}</td>
+                            <td className="p-2 text-center">{totalItens(r)}</td>
+                            <td className="p-2 text-center">{atendido}</td>
+                            <td className="p-2 text-slate-500">{formatDateTime(r.data_resposta)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+            </div>
           )}
 
           {/* Aba: Respostas */}
           {activeTab === 'respostas' && (isAdmin || isReadOnlyViewer) && (
             <div className="space-y-4">
+              {/* Ciclos de levantamento: qual ciclo exibir + comparativo */}
+              <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4 space-y-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-slate-500 uppercase mr-1 flex items-center gap-1">
+                    <RotateCcw size={14} /> Ciclo do levantamento
+                  </span>
+                  {numerosCiclos.map(n => (
+                    <button
+                      key={n}
+                      onClick={() => { setCicloSelecionado(n); setLoteSelecionado(null); }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                        n === cicloView
+                          ? 'bg-indigo-600 border-indigo-600 text-white'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Ciclo {n}{n === cicloAtual ? ' (vigente)' : ''}
+                    </button>
+                  ))}
+                  {isAdmin && (
+                    <button
+                      onClick={() => setNovoCicloModal({ descricao: '', data_inicio: '', data_fim: '' })}
+                      title="As escolas terão que responder o formulário de novo; as respostas anteriores ficam guardadas."
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border border-dashed border-indigo-300 text-indigo-700 hover:bg-indigo-50"
+                    >
+                      <Plus size={13} /> Novo ciclo
+                    </button>
+                  )}
+                </div>
+                {numerosCiclos.length > 1 && (
+                  <div className="overflow-x-auto">
+                    <p className="text-xs font-semibold text-slate-500 mb-1 flex items-center gap-1">
+                      <GitCompare size={13} /> Comparativo entre ciclos (em itens)
+                    </p>
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 text-slate-500 uppercase">
+                        <tr>
+                          <th className="text-left p-2">Ciclo</th>
+                          <th className="text-center p-2">Escolas que responderam</th>
+                          <th className="text-center p-2">Confirmadas</th>
+                          <th className="text-center p-2">Solicitado</th>
+                          <th className="text-center p-2">Atendido (lotes)</th>
+                          <th className="text-center p-2">Recebido (escola confirmou)</th>
+                          <th className="text-center p-2">Pendente</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {comparativoCiclos.map(c => (
+                          <tr key={c.ciclo} className={`border-t border-slate-100 ${c.ciclo === cicloView ? 'bg-indigo-50/50' : ''}`}>
+                            <td className="p-2 font-semibold text-slate-700">
+                              Ciclo {c.ciclo}{c.descricao && <span className="font-normal text-slate-500"> — {c.descricao}</span>}
+                            </td>
+                            <td className="p-2 text-center">{c.respondidas}</td>
+                            <td className="p-2 text-center">{c.confirmadas}</td>
+                            <td className="p-2 text-center font-semibold">{c.solicitado}</td>
+                            <td className="p-2 text-center text-teal-700">{c.atendido}</td>
+                            <td className="p-2 text-center text-emerald-700">{c.recebido}</td>
+                            <td className="p-2 text-center text-amber-700">{c.pendente}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
               {/* Lotes de atendimento: capacidade FUNAP e saldo do lote em montagem */}
               <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
                 <div className="flex items-center gap-2 flex-wrap mb-3">
                   <span className="text-xs font-semibold text-slate-500 uppercase mr-1">Lote de atendimento</span>
-                  {lotes.map(l => (
+                  {semLote && <span className="text-xs text-slate-400">Nenhum lote aberto no Ciclo {cicloView}.</span>}
+                  {lotesDoCiclo.map(l => (
                     <button
                       key={l}
                       onClick={() => setLoteSelecionado(l)}
@@ -1489,7 +1882,18 @@ export default function ReformaFunap() {
                       <Plus size={13} /> Novo lote (saldo FUNAP)
                     </button>
                   )}
+                  {isAdmin && podeExcluirLote && (
+                    <button
+                      onClick={() => handleExcluirLote(loteAtual)}
+                      disabled={excluindoLote}
+                      title="Lote cadastrado por engano? Exclui a capacidade e as decisões deste lote."
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50 ml-auto"
+                    >
+                      {excluindoLote ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />} Excluir Lote {loteAtual}
+                    </button>
+                  )}
                 </div>
+                {!semLote && (<>
                 <div className="flex items-start justify-between flex-wrap gap-2 mb-3">
                   <div>
                     <p className="font-bold text-slate-800 text-sm flex items-center gap-2">
@@ -1546,6 +1950,7 @@ export default function ReformaFunap() {
                     <AlertTriangle size={13} /> O atendido passou da capacidade em algum item — reduza a quantidade de alguma escola ou revise a capacidade.
                   </p>
                 )}
+                </>)}
               </div>
 
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
@@ -1553,11 +1958,11 @@ export default function ReformaFunap() {
                   { label: 'Total de Escolas', value: escolas.length, bg: 'bg-blue-50', text: 'text-blue-600' },
                   { label: 'Respondido', value: totalRespondido, bg: 'bg-emerald-50', text: 'text-emerald-600' },
                   { label: 'Pendente', value: totalPendente, bg: 'bg-amber-50', text: 'text-amber-600' },
-                  { label: `Atendidas no Lote ${loteAtual}`, value: contagemAtendimento.atendidas, bg: 'bg-teal-50', text: 'text-teal-600' },
-                  { label: `Não atendidas no Lote ${loteAtual}`, value: contagemAtendimento.naoAtendidas, bg: 'bg-red-50', text: 'text-red-600' },
+                  { label: `Atendidas — ${rotuloLote}`, value: contagemAtendimento.atendidas, bg: 'bg-teal-50', text: 'text-teal-600' },
+                  { label: `Não atendidas — ${rotuloLote}`, value: contagemAtendimento.naoAtendidas, bg: 'bg-red-50', text: 'text-red-600' },
                   {
-                    label: `A decidir no Lote ${loteAtual}`, value: contagemAtendimento.aDecidir, bg: 'bg-slate-50', text: 'text-slate-600',
-                    detalhe: loteAtual > 1 ? `${contagemAtendimento.aDecidirNunca} nunca atendida(s) · ${contagemAtendimento.aDecidirParcial} parcial(is)` : '',
+                    label: `A decidir — ${rotuloLote}`, value: contagemAtendimento.aDecidir, bg: 'bg-slate-50', text: 'text-slate-600',
+                    detalhe: temLoteAnteriorNoCiclo ? `${contagemAtendimento.aDecidirNunca} nunca atendida(s) · ${contagemAtendimento.aDecidirParcial} parcial(is)` : '',
                   },
                 ].map((card: { label: string; value: number; bg: string; text: string; detalhe?: string }) => (
                   <div key={card.label} className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
@@ -1584,11 +1989,11 @@ export default function ReformaFunap() {
                   className="px-3 py-2.5 border border-slate-200 rounded-lg text-sm bg-white"
                 >
                   <option value="todos">Todas as escolas</option>
-                  <option value="ATENDIDA">Atendidas no Lote {loteAtual}</option>
-                  <option value="NAO_ATENDIDA">Não atendidas no Lote {loteAtual}</option>
-                  <option value="A_DECIDIR">A decidir no Lote {loteAtual}{loteAtual > 1 ? ' (nunca atendidas primeiro)' : ''}</option>
-                  {loteAtual > 1 && <option value="A_DECIDIR_NUNCA">A decidir — nunca atendidas</option>}
-                  {loteAtual > 1 && <option value="A_DECIDIR_PARCIAL">A decidir — atendidas em parte antes</option>}
+                  <option value="ATENDIDA">Atendidas — {rotuloLote}</option>
+                  <option value="NAO_ATENDIDA">Não atendidas — {rotuloLote}</option>
+                  <option value="A_DECIDIR">A decidir — {rotuloLote}{temLoteAnteriorNoCiclo ? ' (nunca atendidas primeiro)' : ''}</option>
+                  {temLoteAnteriorNoCiclo && <option value="A_DECIDIR_NUNCA">A decidir — nunca atendidas</option>}
+                  {temLoteAnteriorNoCiclo && <option value="A_DECIDIR_PARCIAL">A decidir — atendidas em parte antes</option>}
                 </select>
               </div>
 
@@ -1601,7 +2006,7 @@ export default function ReformaFunap() {
                       <th className="text-center p-3">CJA-05 (Cart./Cad.)</th>
                       <th className="text-center p-3">CJA-06 (Cart./Cad.)</th>
                       <th className="text-left p-3">Status</th>
-                      <th className="text-left p-3">Atendimento FUNAP — Lote {loteAtual}</th>
+                      <th className="text-left p-3">Atendimento FUNAP — {rotuloLote}</th>
                       <th className="text-left p-3">Última edição</th>
                       <th className="text-left p-3">Histórico</th>
                     </tr>
@@ -1611,12 +2016,23 @@ export default function ReformaFunap() {
                       <tr key={escola.id} className="border-t border-slate-100">
                         <td className="p-3 font-medium text-slate-700">{escola.name}</td>
                         <td className="p-3 text-slate-500">{escola.cie_code || '-'}</td>
-                        <td className="p-3 text-center text-slate-600">
-                          {resposta ? `${resposta.cja05_carteiras || 0} / ${resposta.cja05_cadeiras || 0}` : '-'}
-                        </td>
-                        <td className="p-3 text-center text-slate-600">
-                          {resposta ? `${resposta.cja06_carteiras || 0} / ${resposta.cja06_cadeiras || 0}` : '-'}
-                        </td>
+                        {(() => {
+                          const anterior = cicloView > 1 ? respostaCicloAnterior(escola.id) : null;
+                          const celula = (cart: CampoQtd, cad: CampoQtd) => (
+                            <td className="p-3 text-center text-slate-600">
+                              {resposta ? `${resposta[cart] || 0} / ${resposta[cad] || 0}` : '-'}
+                              {anterior && (
+                                <p className="text-[11px] text-slate-400" title={`Resposta do Ciclo ${anterior.ciclo || 1}`}>
+                                  C{anterior.ciclo || 1}: {anterior[cart] || 0} / {anterior[cad] || 0}
+                                </p>
+                              )}
+                            </td>
+                          );
+                          return (<>
+                            {celula('cja05_carteiras', 'cja05_cadeiras')}
+                            {celula('cja06_carteiras', 'cja06_cadeiras')}
+                          </>);
+                        })()}
                         <td className="p-3">
                           {resposta?.confirmado === 'TRUE' ? (
                             <span className="inline-flex items-center gap-1 text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full text-xs font-medium">
@@ -1665,6 +2081,13 @@ export default function ReformaFunap() {
                                         {noLote.atendimento_motivo}
                                       </p>
                                     )}
+                                    {noLote.recebimento_data ? (
+                                      <p className="text-[11px] text-emerald-700 flex items-center gap-1">
+                                        <PackageCheck size={11} /> Escola confirmou o atendimento em {formatDate(noLote.recebimento_data)}
+                                      </p>
+                                    ) : (
+                                      <p className="text-[11px] text-amber-600">Aguardando a escola confirmar o atendimento</p>
+                                    )}
                                   </>
                                 )}
                                 {situacao === 'NAO_ATENDIDA' && noLote && (
@@ -1682,7 +2105,7 @@ export default function ReformaFunap() {
                                     <CheckCircle2 size={12} /> Atendida integralmente
                                   </span>
                                 )}
-                                {situacao === 'A_DECIDIR' && loteAtual > 1 && (
+                                {situacao === 'A_DECIDIR' && temLoteAnteriorNoCiclo && (
                                   atendidaEmLoteAnterior(resposta, loteAtual) ? (
                                     <span className="inline-flex items-center gap-1 text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full text-xs font-medium">
                                       <Layers size={12} /> Atendida em parte antes
@@ -1708,7 +2131,7 @@ export default function ReformaFunap() {
                                     {noLote.atendimento_por} · {formatDateTime(noLote.atendimento_em)}
                                   </p>
                                 )}
-                                {isAdmin && situacao !== 'COMPLETA' && (
+                                {isAdmin && !semLote && situacao !== 'COMPLETA' && !noLote?.recebimento_data && (
                                   savingAtendimentoId === resposta.id ? (
                                     <Loader2 size={14} className="animate-spin text-teal-600" />
                                   ) : (
@@ -1773,8 +2196,40 @@ export default function ReformaFunap() {
           {/* Aba: Janela */}
           {activeTab === 'janela' && isAdmin && (
             <div className="space-y-4">
+              <div className="bg-white rounded-xl border border-indigo-100 shadow-sm p-5 space-y-3">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div>
+                    <p className="font-bold text-slate-800 text-sm flex items-center gap-2">
+                      <RotateCcw size={16} className="text-indigo-600" /> Ciclos de levantamento — vigente: Ciclo {cicloAtual}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
+                      Um novo ciclo pede que todas as escolas respondam o formulário de novo. O formulário de cada escola já vem
+                      com o que ainda falta atender do ciclo anterior, e ela pode editar. As respostas dos ciclos anteriores
+                      não mudam e ficam disponíveis para comparação na aba Respostas.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setNovoCicloModal({ descricao: '', data_inicio: '', data_fim: '' })}
+                    className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg font-medium text-sm hover:bg-indigo-700"
+                  >
+                    <Plus size={16} /> Iniciar Ciclo {cicloAtual + 1}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {numerosCiclos.map(n => {
+                    const c = ciclos.find(x => Number(x.numero) === n);
+                    return (
+                      <div key={n} className={`text-xs rounded-lg border px-3 py-2 ${n === cicloAtual ? 'border-indigo-300 bg-indigo-50' : 'border-slate-200'}`}>
+                        <p className="font-semibold text-slate-700">Ciclo {n}{c?.descricao ? ` — ${c.descricao}` : ''}</p>
+                        {c?.data_registro && <p className="text-slate-500">Iniciado em {formatDateTime(c.data_registro)} por {c.autor_nome}</p>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-5 space-y-4">
-                <p className="font-bold text-slate-800 text-sm">Definir novo prazo de preenchimento</p>
+                <p className="font-bold text-slate-800 text-sm">Definir novo prazo de preenchimento (Ciclo {cicloAtual})</p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="text-xs font-semibold text-slate-500">Início</label>
@@ -1819,6 +2274,7 @@ export default function ReformaFunap() {
                   <table className="w-full text-sm mt-2">
                     <thead className="bg-slate-50 text-slate-500 text-xs uppercase">
                       <tr>
+                        <th className="text-left p-3">Ciclo</th>
                         <th className="text-left p-3">Início</th>
                         <th className="text-left p-3">Fim</th>
                         <th className="text-left p-3">Ativo</th>
@@ -1829,6 +2285,7 @@ export default function ReformaFunap() {
                     <tbody>
                       {janelas.map(j => (
                         <tr key={j.id} className="border-t border-slate-100">
+                          <td className="p-3">{j.ciclo || 1}</td>
                           <td className="p-3">{formatDateTime(j.data_inicio)}</td>
                           <td className="p-3">{formatDateTime(j.data_fim)}</td>
                           <td className="p-3">{j.ativo === 'TRUE' ? 'Sim' : 'Não'}</td>
@@ -1915,7 +2372,7 @@ export default function ReformaFunap() {
                 <p className="text-xs text-slate-500 mb-3">
                   Preencha o transporte, a data prevista e o nº de viagens de cada escola antes de exportar.
                   {' '}Aparecem aqui só as escolas marcadas como atendidas na aba Respostas, com a quantidade que a FUNAP vai atender.
-                  {contagemAtendimento.aDecidir > 0 && ` Ainda há ${contagemAtendimento.aDecidir} escola(s) com atendimento a decidir no Lote ${loteAtual}.`}
+                  {!semLote && contagemAtendimento.aDecidir > 0 && ` Ainda há ${contagemAtendimento.aDecidir} escola(s) com atendimento a decidir no Lote ${loteAtual}.`}
                 </p>
                 {atendimentosRelatorio.length > 0 && (() => {
                   const enviadas = atendimentosRelatorio.filter(r => r.secomse_enviado_em).length;
@@ -1945,6 +2402,7 @@ export default function ReformaFunap() {
                         <th className="text-left p-2">Atualizado por</th>
                         <th className="text-left p-2"></th>
                         <th className="text-left p-2">Envio SECOMSE</th>
+                        <th className="text-left p-2">Atendimento (escola)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1957,8 +2415,8 @@ export default function ReformaFunap() {
                           <React.Fragment key={atend.id}>
                           {inicioLote && (
                             <tr className="bg-teal-50/60 border-t border-teal-100">
-                              <td colSpan={9} className="p-2 text-xs font-bold text-teal-800 uppercase">
-                                Lote {atend.lote} de atendimento
+                              <td colSpan={10} className="p-2 text-xs font-bold text-teal-800 uppercase">
+                                Lote {atend.lote} de atendimento{numerosCiclos.length > 1 && ` — Ciclo ${cicloDoLote(Number(atend.lote))}`}
                               </td>
                             </tr>
                           )}
@@ -2079,13 +2537,33 @@ export default function ReformaFunap() {
                                 </button>
                               )}
                             </td>
+                            <td className="p-2 min-w-[170px]">
+                              {atend.recebimento_data ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full text-xs font-medium">
+                                    <PackageCheck size={11} /> Confirmado
+                                  </span>
+                                  <p className="text-xs text-slate-600 mt-0.5">Atendida em {formatDate(atend.recebimento_data)}</p>
+                                  <p className="text-[11px] text-slate-400">por {atend.recebimento_por}</p>
+                                  {atend.recebimento_obs && <p className="text-[11px] text-slate-500">{atend.recebimento_obs}</p>}
+                                  <button
+                                    onClick={() => handleDesfazerRecebimento(atend)}
+                                    className="text-[11px] text-slate-500 hover:underline mt-0.5"
+                                  >
+                                    Desfazer
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-xs text-amber-600">Aguardando a escola</span>
+                              )}
+                            </td>
                           </tr>
                           </React.Fragment>
                         );
                       })}
                       {atendimentosRelatorio.length === 0 && (
                         <tr>
-                          <td colSpan={9} className="p-6 text-center text-slate-400 text-sm">Nenhuma escola marcada como atendida ainda.</td>
+                          <td colSpan={10} className="p-6 text-center text-slate-400 text-sm">Nenhuma escola marcada como atendida ainda.</td>
                         </tr>
                       )}
                     </tbody>
@@ -2258,6 +2736,149 @@ export default function ReformaFunap() {
           </div>
         </div>
       )}
+
+      {/* Modal: Novo ciclo de levantamento */}
+      {isAdmin && novoCicloModal && (
+        <div className="fixed inset-0 z-[110] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between p-5 border-b border-slate-100">
+              <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                <RotateCcw size={20} className="text-indigo-600" /> Iniciar Ciclo {cicloAtual + 1}
+              </h2>
+              <button onClick={() => setNovoCicloModal(null)} className="p-2 hover:bg-slate-100 rounded-lg transition-colors">
+                <X size={18} className="text-slate-500" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 overflow-y-auto">
+              <p className="text-sm text-slate-600">
+                Todas as escolas terão que responder o formulário de novo dentro do prazo abaixo. O formulário de cada
+                escola já vem com o que ainda falta atender do ciclo anterior. As respostas, lotes e atendimentos dos
+                ciclos anteriores ficam como estão.
+              </p>
+              <div>
+                <label className="text-xs font-semibold text-slate-500">Descrição (opcional)</label>
+                <input
+                  value={novoCicloModal.descricao}
+                  onChange={e => setNovoCicloModal({ ...novoCicloModal, descricao: e.target.value })}
+                  placeholder="Ex.: Levantamento 1º semestre 2027"
+                  className="w-full mt-1 p-2.5 border border-slate-200 rounded-lg text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">Início do prazo *</label>
+                  <input
+                    type="datetime-local"
+                    value={novoCicloModal.data_inicio}
+                    onChange={e => setNovoCicloModal({ ...novoCicloModal, data_inicio: e.target.value })}
+                    className="w-full mt-1 p-2.5 border border-slate-200 rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">Fim do prazo *</label>
+                  <input
+                    type="datetime-local"
+                    value={novoCicloModal.data_fim}
+                    onChange={e => setNovoCicloModal({ ...novoCicloModal, data_fim: e.target.value })}
+                    className="w-full mt-1 p-2.5 border border-slate-200 rounded-lg text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 p-5 border-t border-slate-100">
+              <button
+                onClick={() => setNovoCicloModal(null)}
+                className="px-4 py-2 text-sm text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleNovoCiclo}
+                disabled={savingCiclo || !novoCicloModal.data_inicio || !novoCicloModal.data_fim}
+                className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 disabled:bg-slate-300"
+              >
+                {savingCiclo ? <Loader2 size={16} className="animate-spin" /> : <RotateCcw size={16} />}
+                Iniciar ciclo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: escola confirma o atendimento (transporte levou e trouxe os itens) */}
+      {isSchoolManager && recebimentoModal && (() => {
+        const rm = recebimentoModal;
+        const a = rm.atendimento;
+        const dataValida = !!rm.data && rm.data <= hojeLocal;
+        return (
+          <div className="fixed inset-0 z-[110] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
+              <div className="flex items-center justify-between p-5 border-b border-slate-100">
+                <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                  <PackageCheck size={20} className="text-teal-600" /> Confirmar atendimento — Lote {a.lote}
+                </h2>
+                <button onClick={() => setRecebimentoModal(null)} className="p-2 hover:bg-slate-100 rounded-lg transition-colors">
+                  <X size={18} className="text-slate-500" />
+                </button>
+              </div>
+              <div className="p-5 space-y-4 overflow-y-auto">
+                <div className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                  <p className="font-semibold text-slate-800">{totalAtendido(a)} item(ns) para reforma</p>
+                  <p className="text-xs mt-0.5">
+                    CJA-05: {a.atend_cja05_carteiras || 0} carteira(s) / {a.atend_cja05_cadeiras || 0} cadeira(s) ·
+                    CJA-06: {a.atend_cja06_carteiras || 0} carteira(s) / {a.atend_cja06_cadeiras || 0} cadeira(s)
+                  </p>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">Data do atendimento *</label>
+                  <input
+                    type="date"
+                    max={hojeLocal}
+                    value={rm.data}
+                    onChange={e => setRecebimentoModal({ ...rm, data: e.target.value })}
+                    className="w-full mt-1 p-2.5 border border-slate-200 rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-500">Observação (opcional)</label>
+                  <textarea
+                    rows={2}
+                    value={rm.obs}
+                    onChange={e => setRecebimentoModal({ ...rm, obs: e.target.value })}
+                    placeholder="Ex.: itens devolvidos em duas viagens..."
+                    className="w-full mt-1 p-2.5 border border-slate-200 rounded-lg text-sm"
+                  />
+                </div>
+                <label className="flex items-start gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={rm.declaracao}
+                    onChange={e => setRecebimentoModal({ ...rm, declaracao: e.target.checked })}
+                  />
+                  Declaro que o transporte levou e trouxe os equipamentos corretamente, na data informada.
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 p-5 border-t border-slate-100">
+                <button
+                  onClick={() => setRecebimentoModal(null)}
+                  className="px-4 py-2 text-sm text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={handleConfirmarRecebimento}
+                  disabled={savingRecebimento || !dataValida || !rm.declaracao}
+                  className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-teal-600 rounded-lg hover:bg-teal-700 disabled:bg-slate-300"
+                >
+                  {savingRecebimento ? <Loader2 size={16} className="animate-spin" /> : <PackageCheck size={16} />}
+                  Confirmar atendimento
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal: Capacidade FUNAP (cadastrar/editar) */}
       {isAdmin && capacidadeModal && (() => {
