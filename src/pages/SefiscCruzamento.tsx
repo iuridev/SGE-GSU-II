@@ -8,11 +8,10 @@ import {
   AlertOctagon, AlertTriangle, CheckCircle2, FileSpreadsheet, Layers, Loader2, RefreshCw, Search, X,
 } from 'lucide-react';
 import {
-  Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart,
-  Tooltip, XAxis, YAxis, ZAxis,
+  Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  LIMIARES, SERVICOS, brl, cruzarContratos, nomePeriodo, nomePeriodoCurto, num, periodoKey, resumirMes,
+  SERVICOS, brl, cruzarContratos, nomePeriodo, nomePeriodoCurto, num, periodoKey, resumirMes,
   type EscolaCruzada, type LinhaFiscalizacao, type Servico,
 } from '../lib/sefisc';
 import { listarServico } from '../lib/sefiscApi';
@@ -23,8 +22,6 @@ const eixo = { fontSize: 11, fill: '#64748b' };
 type PorServico = Partial<Record<Servico, LinhaFiscalizacao[]>>;
 
 const msgErro = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const COR_PROBLEMA = '#dc2626';
-const COR_DEMAIS = '#94a3b8';
 
 export default function SefiscCruzamento() {
   const [porServico, setPorServico] = useState<PorServico>({});
@@ -138,11 +135,11 @@ export default function SefiscCruzamento() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ProblemaMultiplo escolas={problemaMultiplo} onAbrir={setEscolaAberta} />
         {servicosNoMes.length >= 2 ? (
-          <Dispersao escolas={cruzadas} a={servicosNoMes[0].key} b={servicosNoMes[1].key} onAbrir={setEscolaAberta} />
+          <QuadroCruzado escolas={cruzadas} a={servicosNoMes[0].key} b={servicosNoMes[1].key} onAbrir={setEscolaAberta} />
         ) : (
           <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500 flex flex-col items-center justify-center">
             <Layers size={32} className="text-slate-300 mb-2" />
-            A comparação entre notas aparece quando o mês tiver dados de pelo menos dois contratos.
+            O quadro de cruzamento aparece quando o mês tiver dados de pelo menos dois contratos.
           </div>
         )}
       </div>
@@ -206,57 +203,86 @@ function ProblemaMultiplo({ escolas, onAbrir }: { escolas: EscolaCruzada[]; onAb
   );
 }
 
-function Dispersao({ escolas, a, b, onAbrir }: { escolas: EscolaCruzada[]; a: Servico; b: Servico; onAbrir: (c: string) => void }) {
-  const pontos = escolas
-    .filter((e) => e.porServico[a]?.linha.nota != null && e.porServico[b]?.linha.nota != null)
-    .map((e) => ({ codigo: e.codigo, nome: e.nome, x: e.porServico[a]!.linha.nota!, y: e.porServico[b]!.linha.nota!, multiplo: e.contratosComAlerta > 1 }));
-  const min = Math.max(0, Math.floor(Math.min(70, ...pontos.flatMap((p) => [p.x, p.y])) / 5) * 5 - 5);
-  const abaixoAmbos = pontos.filter((p) => p.x < LIMIARES.notaAtencao && p.y < LIMIARES.notaAtencao).length;
-  const series = [
-    { nome: 'Problema em 2+ contratos', cor: COR_PROBLEMA, dados: pontos.filter((p) => p.multiplo) },
-    { nome: 'Demais escolas', cor: COR_DEMAIS, dados: pontos.filter((p) => !p.multiplo) },
-  ];
+type Quadrante = 'ambos' | 'soA' | 'soB' | 'nenhum';
+
+const TONS = {
+  red: { ativo: 'bg-red-50 border-red-400 ring-2 ring-red-200', normal: 'bg-red-50/60 border-red-200 hover:border-red-300', icone: 'text-red-600' },
+  amber: { ativo: 'bg-amber-50 border-amber-400 ring-2 ring-amber-200', normal: 'bg-amber-50/60 border-amber-200 hover:border-amber-300', icone: 'text-amber-600' },
+  emerald: { ativo: 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-200', normal: 'bg-emerald-50/60 border-emerald-200 hover:border-emerald-300', icone: 'text-emerald-600' },
+};
+
+function CelulaQuadro({ titulo, n, total, ativo, tom, Icon, onClick }: {
+  titulo: string; n: number; total: number; ativo: boolean; tom: keyof typeof TONS; Icon: typeof AlertOctagon; onClick: () => void;
+}) {
+  const t = TONS[tom];
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-      <h3 className="font-bold text-slate-800 text-sm">Nota {rotulo(a)} × nota {rotulo(b)}</h3>
+    <button onClick={onClick} aria-pressed={ativo} className={`rounded-xl border p-4 text-left transition-all ${ativo ? t.ativo : t.normal}`}>
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"><Icon size={14} className={t.icone} />{titulo}</div>
+      <div className="mt-1 flex items-baseline gap-2">
+        <span className="text-3xl font-bold tabular-nums text-slate-900">{n}</span>
+        <span className="text-xs text-slate-500">{Math.round((n / total) * 100)}% das escolas</span>
+      </div>
+    </button>
+  );
+}
+
+/**
+ * Quadro 2×2: quantas escolas estão em alerta em cada contrato, em um só ou
+ * em nenhum. Só entram escolas com dado nos dois contratos no mês.
+ * Clicar num quadrante lista as escolas dele.
+ */
+function QuadroCruzado({ escolas, a, b, onAbrir }: { escolas: EscolaCruzada[]; a: Servico; b: Servico; onAbrir: (c: string) => void }) {
+  const [sel, setSel] = useState<Quadrante>('ambos');
+  const comAmbos = escolas.filter((e) => e.porServico[a] && e.porServico[b]);
+  const grupo = (q: Quadrante) => comAmbos.filter((e) => {
+    const al = !!e.porServico[a]!.alerta;
+    const bl = !!e.porServico[b]!.alerta;
+    return q === 'ambos' ? al && bl : q === 'soA' ? al && !bl : q === 'soB' ? !al && bl : !al && !bl;
+  });
+  const grupos: Record<Quadrante, EscolaCruzada[]> = { ambos: grupo('ambos'), soA: grupo('soA'), soB: grupo('soB'), nenhum: grupo('nenhum') };
+  const total = comAmbos.length || 1;
+  const fora = escolas.length - comAmbos.length;
+
+  const lista = [...grupos[sel]].sort((x, y) => (x.notaMedia ?? 999) - (y.notaMedia ?? 999));
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-col">
+      <h3 className="font-bold text-slate-800 text-sm">{rotulo(a)} × {rotulo(b)}: onde estão os alertas</h3>
       <p className="text-xs text-slate-500">
-        Cada ponto é uma escola · linhas tracejadas em {LIMIARES.notaAtencao} · {abaixoAmbos} escola(s) abaixo de {LIMIARES.notaAtencao} nos dois · clique para abrir
+        {comAmbos.length} escolas fiscalizadas nos dois contratos{fora > 0 ? ` (${fora} só em um deles)` : ''} · clique num quadro para ver as escolas
       </p>
-      <div className="h-[330px] mt-2">
-        <ResponsiveContainer>
-          <ScatterChart margin={{ top: 10, right: 16, bottom: 24, left: 0 }}>
-            <CartesianGrid stroke="#f1f5f9" />
-            <XAxis type="number" dataKey="x" domain={[min, 100]} tick={eixo} name={rotulo(a)}
-              label={{ value: `Nota ${rotulo(a)}`, position: 'insideBottom', offset: -12, fontSize: 11, fill: '#475569' }} />
-            <YAxis type="number" dataKey="y" domain={[min, 100]} tick={eixo} name={rotulo(b)}
-              label={{ value: `Nota ${rotulo(b)}`, angle: -90, position: 'insideLeft', offset: 14, fontSize: 11, fill: '#475569' }} />
-            <ZAxis range={[70, 70]} />
-            <ReferenceLine x={LIMIARES.notaAtencao} stroke="#cbd5e1" strokeDasharray="4 4" />
-            <ReferenceLine y={LIMIARES.notaAtencao} stroke="#cbd5e1" strokeDasharray="4 4" />
-            <Tooltip
-              cursor={{ strokeDasharray: '3 3' }}
-              content={({ active, payload }) => {
-                const p = active && payload?.[0]?.payload as (typeof pontos)[number] | undefined;
-                if (!p) return null;
-                return (
-                  <div className="bg-white border border-slate-200 rounded-lg shadow-md px-3 py-2 text-xs">
-                    <div className="font-semibold text-slate-800 mb-1">{p.nome}</div>
-                    <div className="text-slate-600">{rotulo(a)}: <strong className="text-slate-900">{num(p.x)}</strong></div>
-                    <div className="text-slate-600">{rotulo(b)}: <strong className="text-slate-900">{num(p.y)}</strong></div>
-                  </div>
-                );
-              }}
-            />
-            <Legend verticalAlign="top" height={28} iconType="circle" wrapperStyle={{ fontSize: 11 }} />
-            {series.map((s) => (
-              <Scatter
-                key={s.nome} name={s.nome} data={s.dados} fill={s.cor} stroke="#fff" strokeWidth={1.5}
-                onClick={(d: { codigo?: string; payload?: { codigo: string } }) => { const c = d?.payload?.codigo ?? d?.codigo; if (c) onAbrir(c); }}
-                style={{ cursor: 'pointer' }}
-              />
+      <div className="grid grid-cols-[auto_1fr_1fr] gap-2 mt-4 items-stretch">
+        <div />
+        <div className="text-center text-[11px] font-bold uppercase tracking-wide text-slate-500">{rotulo(a)} sem alerta</div>
+        <div className="text-center text-[11px] font-bold uppercase tracking-wide text-slate-500">{rotulo(a)} com alerta</div>
+        <div className="flex items-center text-[11px] font-bold uppercase tracking-wide text-slate-500 [writing-mode:vertical-rl] rotate-180 justify-center">{rotulo(b)} com alerta</div>
+        <CelulaQuadro titulo={`Só ${rotulo(b)}`} n={grupos.soB.length} total={total} ativo={sel === 'soB'} tom="amber" Icon={AlertTriangle} onClick={() => setSel('soB')} />
+        <CelulaQuadro titulo="Nos dois contratos" n={grupos.ambos.length} total={total} ativo={sel === 'ambos'} tom="red" Icon={AlertOctagon} onClick={() => setSel('ambos')} />
+        <div className="flex items-center text-[11px] font-bold uppercase tracking-wide text-slate-500 [writing-mode:vertical-rl] rotate-180 justify-center">{rotulo(b)} sem alerta</div>
+        <CelulaQuadro titulo="Regular nos dois" n={grupos.nenhum.length} total={total} ativo={sel === 'nenhum'} tom="emerald" Icon={CheckCircle2} onClick={() => setSel('nenhum')} />
+        <CelulaQuadro titulo={`Só ${rotulo(a)}`} n={grupos.soA.length} total={total} ativo={sel === 'soA'} tom="amber" Icon={AlertTriangle} onClick={() => setSel('soA')} />
+      </div>
+      <div className="mt-4 border-t border-slate-100 pt-3 min-h-0">
+        <div className="flex justify-between text-[11px] font-bold uppercase text-slate-400 px-1 mb-1">
+          <span>Escola</span><span>{rotulo(a)} · {rotulo(b)}</span>
+        </div>
+        {lista.length === 0 ? (
+          <p className="text-sm text-slate-400 text-center py-4">Nenhuma escola neste quadro.</p>
+        ) : (
+          <ul className="max-h-48 overflow-y-auto divide-y divide-slate-50">
+            {lista.map((e) => (
+              <li key={e.codigo}>
+                <button onClick={() => onAbrir(e.codigo)} className="w-full flex items-center justify-between gap-2 px-1 py-1.5 text-sm text-left hover:bg-slate-50 rounded">
+                  <span className="truncate text-slate-700">{e.nome}</span>
+                  <span className="shrink-0 tabular-nums text-slate-600">
+                    <strong className="text-slate-900">{num(e.porServico[a]!.linha.nota, 1)}</strong>
+                    {' · '}
+                    <strong className="text-slate-900">{num(e.porServico[b]!.linha.nota, 1)}</strong>
+                  </span>
+                </button>
+              </li>
             ))}
-          </ScatterChart>
-        </ResponsiveContainer>
+          </ul>
+        )}
       </div>
     </div>
   );
