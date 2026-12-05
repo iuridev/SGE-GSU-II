@@ -7,9 +7,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
 import {
-  AlertOctagon, AlertTriangle, ArrowDownRight, ArrowUpRight, BarChart3, CheckCircle2, ClipboardCheck, Copy,
-  Download, ExternalLink, FileSpreadsheet, History, Link2, Loader2, Minus, RefreshCw, School, Search, Trash2,
-  TrendingUp, Upload, X,
+  AlertOctagon, AlertTriangle, ArrowDownRight, BarChart3, CheckCircle2, ClipboardCheck, Copy,
+  Download, ExternalLink, FileSpreadsheet, History, Link2, Loader2, RefreshCw, School, Search, Trash2,
+  TrendingUp, Upload, X, Layers,
 } from 'lucide-react';
 import {
   Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -22,6 +22,11 @@ import {
   type Alerta, type Importacao, type LinhaFiscalizacao, type ResultadoLeitura, type Servico,
 } from '../lib/sefisc';
 import { gerarRelatorioSefiscPdf } from '../lib/sefiscRelatorioPdf';
+import { chamarPlanilha, listarServico } from '../lib/sefiscApi';
+import SefiscCruzamento from './SefiscCruzamento';
+import { CartaoGrafico, Kpi, SeloSeveridade, Variacao } from '../components/SefiscUi';
+
+const eixo = { fontSize: 11, fill: '#64748b' };
 
 const msgErro = (e: unknown) => (e instanceof Error ? e.message : (e as { message?: string })?.message ?? String(e));
 
@@ -41,20 +46,6 @@ const fundoNota = (n: number | null) => {
   return 'bg-red-100 text-red-900';
 };
 
-// Os dados ficam na planilha Google (abas SEFISC_*), lida e gravada pela
-// Edge Function sefisc-planilha.
-async function chamarPlanilha<T = Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
-  const { data, error } = await supabase.functions.invoke('sefisc-planilha', { body });
-  if (error) {
-    const ctx = await (error as { context?: Response }).context?.json?.().catch(() => null);
-    throw new Error(ctx?.error ?? error.message);
-  }
-  if (data?.error) throw new Error(data.error);
-  return data as T;
-}
-
-const numOuNulo = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
-
 // ─────────────────────────────────────────────────────────────────────────────
 export default function Sefisc() {
   const [servico, setServico] = useState<Servico>(() => (localStorage.getItem('sefisc_servico') as Servico) || 'LIMPEZA');
@@ -67,25 +58,19 @@ export default function Sefisc() {
   const [showImportar, setShowImportar] = useState(false);
   const [escolaAberta, setEscolaAberta] = useState<string | null>(null);
   const [planilhaUrl, setPlanilhaUrl] = useState<string | null>(null);
+  // 'contrato' = painel de um contrato; 'cruzamento' = todos os contratos juntos.
+  const [visao, setVisao] = useState<'contrato' | 'cruzamento'>(() => (localStorage.getItem('sefisc_visao') === 'cruzamento' ? 'cruzamento' : 'contrato'));
+  useEffect(() => { localStorage.setItem('sefisc_visao', visao); }, [visao]);
 
   const ultimaConsulta = useRef(0);
   const carregar = useCallback(async () => {
     const consulta = ++ultimaConsulta.current;
     setCarregando(true);
     try {
-      const r = await chamarPlanilha<{ importacoes: Importacao[]; linhas: LinhaFiscalizacao[]; planilhaUrl: string }>({ action: 'listar', servico });
+      const r = await listarServico(servico);
       if (consulta !== ultimaConsulta.current) return;
-      setTodas(r.linhas.map((l) => ({
-        ...l,
-        ano: Number(l.ano),
-        mes: Number(l.mes),
-        nota: numOuNulo(l.nota),
-        percentual_liberacao: numOuNulo(l.percentual_liberacao),
-        valor_cronograma: numOuNulo(l.valor_cronograma),
-        valor_pagar: numOuNulo(l.valor_pagar),
-        diferenca: numOuNulo(l.diferenca),
-      })));
-      const imps = r.importacoes.map((i) => ({ ...i, ano: Number(i.ano), mes: Number(i.mes), total_escolas: Number(i.total_escolas) }));
+      setTodas(r.linhas);
+      const imps = r.importacoes;
       setImportacoes(imps);
       setPlanilhaUrl(r.planilhaUrl);
       setPeriodoSel((atual) => {
@@ -150,16 +135,25 @@ export default function Sefisc() {
               <button
                 key={s.key}
                 role="tab"
-                aria-selected={servico === s.key}
-                onClick={() => trocarServico(s.key)}
-                className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all ${servico === s.key ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                aria-selected={visao === 'contrato' && servico === s.key}
+                onClick={() => { setVisao('contrato'); trocarServico(s.key); }}
+                className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all ${visao === 'contrato' && servico === s.key ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
               >
                 {s.label}
               </button>
             ))}
+            <span className="w-px bg-slate-300 mx-1 my-1" aria-hidden />
+            <button
+              role="tab"
+              aria-selected={visao === 'cruzamento'}
+              onClick={() => setVisao('cruzamento')}
+              className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-semibold transition-all ${visao === 'cruzamento' ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+            >
+              <Layers size={15} /> Cruzamento
+            </button>
           </div>
         </div>
-        <div className="flex gap-2 flex-wrap items-center">
+        {visao === 'contrato' && <div className="flex gap-2 flex-wrap items-center">
           {importacoes.length > 0 && (
             <select
               value={periodoSel ?? ''}
@@ -204,10 +198,12 @@ export default function Sefisc() {
             <Upload size={16} />
             Importar mês
           </button>
-        </div>
+        </div>}
       </div>
 
-      {carregando && todas.length === 0 ? (
+      {visao === 'cruzamento' ? (
+        <SefiscCruzamento />
+      ) : carregando && todas.length === 0 ? (
         <div className="flex items-center justify-center py-24 text-slate-400">
           <Loader2 className="animate-spin mr-2" /> Carregando relatórios…
         </div>
@@ -292,59 +288,6 @@ function EstadoVazio({ servicoLabel, onImportar }: { servicoLabel: string; onImp
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-function Kpi({ titulo, valor, sub, delta, icone }: {
-  titulo: string; valor: string; sub?: string;
-  delta?: { valor: number | null; fmt: (n: number) => string; inverso?: boolean } | null;
-  icone: React.ReactNode;
-}) {
-  let deltaEl: React.ReactNode = null;
-  if (delta && delta.valor !== null) {
-    const v = Math.round(delta.valor * 100) / 100;
-    const bom = delta.inverso ? v < 0 : v > 0;
-    const Icon = v === 0 ? Minus : v > 0 ? ArrowUpRight : ArrowDownRight;
-    deltaEl = (
-      <span className={`inline-flex items-center gap-0.5 text-xs font-semibold ${v === 0 ? 'text-slate-500' : bom ? 'text-emerald-700' : 'text-red-700'}`}>
-        <Icon size={14} />
-        {v === 0 ? 'estável' : delta.fmt(Math.abs(v))}
-        <span className="font-normal text-slate-400 ml-1">vs. mês ant.</span>
-      </span>
-    );
-  }
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{titulo}</span>
-        <span className="text-slate-400">{icone}</span>
-      </div>
-      <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{valor}</div>
-      {sub && <div className="text-xs text-slate-500 mt-0.5">{sub}</div>}
-      {deltaEl && <div className="mt-2">{deltaEl}</div>}
-    </div>
-  );
-}
-
-function SeloSeveridade({ s }: { s: Alerta['severidade'] }) {
-  return s === 'critico' ? (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold uppercase">
-      <AlertOctagon size={11} /> Crítico
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold uppercase">
-      <AlertTriangle size={11} /> Atenção
-    </span>
-  );
-}
-
-function Variacao({ v }: { v: number | null }) {
-  if (v === null) return <span className="text-slate-300">—</span>;
-  if (Math.abs(v) < 0.005) return <span className="text-slate-400">0</span>;
-  return (
-    <span className={`font-semibold ${v > 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-      {v > 0 ? '+' : '−'}{num(Math.abs(v), 1)}
-    </span>
-  );
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 function VisaoMes({ servico, ano, mes, todas, resumo, resumoAnt, alertas, onAbrirEscola }: {
   servico: Servico; ano: number; mes: number; todas: LinhaFiscalizacao[];
@@ -513,18 +456,6 @@ function Distribuicao({ titulo, total, itens }: { titulo: string; total: number;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-function CartaoGrafico({ titulo, sub, children }: { titulo: string; sub?: string; children: React.ReactNode }) {
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-      <h3 className="font-bold text-slate-800 text-sm">{titulo}</h3>
-      {sub && <p className="text-xs text-slate-500">{sub}</p>}
-      <div className="h-56 mt-3">{children}</div>
-    </div>
-  );
-}
-
-const eixo = { fontSize: 11, fill: '#64748b' };
-
 function Evolucao({ todas, serie, onAbrirEscola }: { todas: LinhaFiscalizacao[]; serie: ReturnType<typeof serieMensal>; onAbrirEscola: (c: string) => void }) {
   const dados = serie.map((p) => ({
     rotulo: p.rotulo,

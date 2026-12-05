@@ -97,3 +97,18 @@ describe('Merenda (liberação proporcional)', () => {
     expect(a.motivos).toContain('Glosa de 9,1%');
   });
 });
+
+describe('cruzarContratos', () => {
+  it('junta a escola nos contratos e prioriza quem tem problema em mais de um', async () => {
+    const { cruzarContratos } = await import('../sefisc');
+    const limpeza = [linha('A', 2026, 9, 70, 80), linha('B', 2026, 9, 100, 100), linha('C', 2026, 9, 85, 90)];
+    const merenda = [linha('A', 2026, 9, 85, 85), linha('B', 2026, 9, 100, 100), linha('D', 2026, 9, 99, 99)];
+    const r = cruzarContratos({ LIMPEZA: limpeza, MERENDA: merenda }, 2026, 9);
+    const por = Object.fromEntries(r.map((e) => [e.codigo, e]));
+    expect(r[0].codigo).toBe('A');
+    expect(por.A).toMatchObject({ contratos: 2, contratosComAlerta: 2, contratosCriticos: 1, notaMedia: 77.5, glosaTotal: 350 });
+    expect(por.B).toMatchObject({ contratos: 2, contratosComAlerta: 0, glosaTotal: 0 });
+    expect(por.C.contratos).toBe(1);
+    expect(por.D.porServico.LIMPEZA).toBeUndefined();
+  });
+});

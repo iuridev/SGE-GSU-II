@@ -11,9 +11,11 @@
 
 export type Servico = 'LIMPEZA' | 'MERENDA';
 
-export const SERVICOS: { key: Servico; label: string }[] = [
-  { key: 'LIMPEZA', label: 'Limpeza' },
-  { key: 'MERENDA', label: 'Merenda' },
+// `cor` = cor categórica do contrato nos gráficos do Cruzamento (ordem fixa,
+// validada para daltonismo; não usar as cores de status).
+export const SERVICOS: { key: Servico; label: string; cor: string }[] = [
+  { key: 'LIMPEZA', label: 'Limpeza', cor: '#257de0' },
+  { key: 'MERENDA', label: 'Merenda', cor: '#f47230' },
 ];
 
 export interface LinhaFiscalizacao {
@@ -486,4 +488,69 @@ export function textoResumoExecutivo(
   }
   if (atual.pendentes > 0) p.push(`${atual.pendentes} fiscalizações não estavam finalizadas no momento da importação.`);
   return p;
+}
+
+// ---------------------------------------------------------------------------
+// Cruzamento entre contratos (mesma escola em Limpeza, Merenda…)
+// ---------------------------------------------------------------------------
+export interface ResultadoContrato {
+  linha: LinhaFiscalizacao;
+  alerta: Alerta | null;
+}
+
+export interface EscolaCruzada {
+  codigo: string;
+  nome: string;
+  porServico: Partial<Record<Servico, ResultadoContrato>>;
+  /** Contratos com dado da escola no mês. */
+  contratos: number;
+  /** Contratos em que a escola está em alerta. */
+  contratosComAlerta: number;
+  contratosCriticos: number;
+  notaMedia: number | null;
+  notaMinima: number | null;
+  glosaTotal: number;
+  /** Para ordenar: maior = pior. */
+  peso: number;
+}
+
+/**
+ * Junta, por escola (código CIE), o resultado de cada contrato no mês.
+ * `porServico` = todas as linhas de cada contrato (histórico completo, para
+ * os alertas de reincidência e queda funcionarem).
+ */
+export function cruzarContratos(
+  porServico: Partial<Record<Servico, LinhaFiscalizacao[]>>,
+  ano: number,
+  mes: number,
+): EscolaCruzada[] {
+  const mapa = new Map<string, EscolaCruzada>();
+  for (const [servico, todas] of Object.entries(porServico) as [Servico, LinhaFiscalizacao[]][]) {
+    const alertas = new Map(calcularAlertas(todas, ano, mes).map((a) => [a.linha.codigo_escola, a]));
+    for (const l of todas) {
+      if (l.ano !== ano || l.mes !== mes) continue;
+      if (!mapa.has(l.codigo_escola)) {
+        mapa.set(l.codigo_escola, {
+          codigo: l.codigo_escola, nome: l.escola_nome, porServico: {}, contratos: 0, contratosComAlerta: 0,
+          contratosCriticos: 0, notaMedia: null, notaMinima: null, glosaTotal: 0, peso: 0,
+        });
+      }
+      const e = mapa.get(l.codigo_escola)!;
+      const alerta = alertas.get(l.codigo_escola) ?? null;
+      e.porServico[servico] = { linha: l, alerta };
+      e.contratos++;
+      if (alerta) e.contratosComAlerta++;
+      if (alerta?.severidade === 'critico') e.contratosCriticos++;
+      e.glosaTotal = arred(e.glosaTotal + (l.diferenca ?? 0));
+      e.peso += alerta?.peso ?? 0;
+    }
+  }
+  for (const e of mapa.values()) {
+    const notas = Object.values(e.porServico).map((r) => r!.linha.nota).filter((n): n is number => n !== null);
+    e.notaMedia = notas.length ? arred(notas.reduce((s, n) => s + n, 0) / notas.length) : null;
+    e.notaMinima = notas.length ? Math.min(...notas) : null;
+    // Problema em mais de um contrato pesa mais que a soma simples.
+    if (e.contratosComAlerta > 1) e.peso *= 1.5;
+  }
+  return [...mapa.values()].sort((a, b) => b.peso - a.peso || (a.notaMedia ?? 999) - (b.notaMedia ?? 999));
 }
