@@ -214,8 +214,8 @@ export function lerPlanilha(matriz: unknown[][]): ResultadoLeitura {
 // ---------------------------------------------------------------------------
 export const FAIXAS_LIBERACAO = [
   { key: '100', label: '100% liberado', min: 100, cor: '#059669' },
-  { key: '90', label: '90% (glosa 10%)', min: 90, cor: '#d97706' },
-  { key: '80', label: '80% (glosa 20%)', min: 80, cor: '#ea580c' },
+  { key: '90', label: '90% a 99,9%', min: 90, cor: '#d97706' },
+  { key: '80', label: '80% a 89,9%', min: 80, cor: '#ea580c' },
   { key: 'menor', label: 'Abaixo de 80%', min: -Infinity, cor: '#dc2626' },
 ] as const;
 export type FaixaLiberacao = (typeof FAIXAS_LIBERACAO)[number]['key'];
@@ -395,11 +395,11 @@ export function calcularAlertas(todas: LinhaFiscalizacao[], ano: number, mes: nu
       peso += 20;
     }
     if (lib <= LIMIARES.liberacaoCritica) {
-      motivos.push(`Liberação de ${lib}% — glosa de ${100 - lib}%`);
+      motivos.push(`Liberação de ${num(lib, 1)}% — glosa de ${num(arred(100 - lib, 2), 1)}%`);
       critico = true;
       peso += 30;
     } else if (lib < 100) {
-      motivos.push(`Glosa de ${arred(100 - lib, 1)}%`);
+      motivos.push(`Glosa de ${num(arred(100 - lib, 2), 1)}%`);
       peso += 10;
     }
     if (seguidos >= LIMIARES.mesesReincidenciaCritica) {

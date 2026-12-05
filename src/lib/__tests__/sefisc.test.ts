@@ -85,3 +85,15 @@ describe('alertas e evolução', () => {
     expect(maioresMelhoras(dados, 2026, 11)[0]).toMatchObject({ variacao: 25 });
   });
 });
+
+describe('Merenda (liberação proporcional)', () => {
+  it('lê o export da Merenda e descreve a glosa sem erro de arredondamento', () => {
+    const r = lerPlanilha([
+      CAB,
+      ['2329/26', '20260447259', 907078, 'AGOSTINHO CANO', '080277', 'GUARULHOS SUL', 2026, 9, 'Finalizado', 'Fiscalizacao Completa', 90.94, 90.94, 18366, 16702.04, 1663.96],
+    ]);
+    expect(r.periodo).toEqual({ ano: 2026, mes: 9 });
+    const [a] = calcularAlertas(r.linhas, 2026, 9);
+    expect(a.motivos).toContain('Glosa de 9,1%');
+  });
+});
