@@ -22,6 +22,7 @@ import {
   type Alerta, type Importacao, type LinhaFiscalizacao, type ResultadoLeitura, type Servico,
 } from '../lib/sefisc';
 import { gerarRelatorioSefiscPdf } from '../lib/sefiscRelatorioPdf';
+import { gerarRelatorioConsolidadoPdf } from '../lib/sefiscRelatorioConsolidadoPdf';
 import { chamarPlanilha, listarServico } from '../lib/sefiscApi';
 import SefiscCruzamento from './SefiscCruzamento';
 import { CartaoGrafico, Kpi, SeloSeveridade, Variacao } from '../components/SefiscUi';
@@ -109,6 +110,15 @@ export default function Sefisc() {
     }
   };
 
+  const gerarPdfConsolidado = () => {
+    if (!periodoSel) return;
+    try {
+      gerarRelatorioConsolidadoPdf({ servico, ano, mes, todas });
+    } catch (e) {
+      toast.error(`Erro ao gerar PDF: ${msgErro(e)}`);
+    }
+  };
+
   const servicoLabel = SERVICOS.find((s) => s.key === servico)?.label ?? servico;
   // Números de contrato já vistos neste serviço — usados para barrar a
   // importação de um arquivo de outro contrato (ex.: Merenda dentro de Limpeza).
@@ -189,6 +199,16 @@ export default function Sefisc() {
             >
               <Download size={16} />
               Relatório Mensal (PDF)
+            </button>
+          )}
+          {periodoSel && (
+            <button
+              onClick={gerarPdfConsolidado}
+              title={`Todos os meses importados até ${nomePeriodo(ano, mes)}, com gráficos de evolução`}
+              className="flex items-center gap-2 px-3 py-2 text-indigo-800 border border-indigo-200 bg-indigo-50 rounded-lg hover:bg-indigo-100 transition-colors text-sm font-medium"
+            >
+              <BarChart3 size={16} />
+              Consolidado até {nomePeriodo(ano, mes)} (PDF)
             </button>
           )}
           <button

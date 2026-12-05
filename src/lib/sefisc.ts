@@ -554,3 +554,113 @@ export function cruzarContratos(
   }
   return [...mapa.values()].sort((a, b) => b.peso - a.peso || (a.notaMedia ?? 999) - (b.notaMedia ?? 999));
 }
+
+// ---------------------------------------------------------------------------
+// Consolidado do período (todos os meses importados até o mês escolhido)
+// ---------------------------------------------------------------------------
+export interface PontoConsolidado extends PontoSerie {
+  alertasCriticos: number;
+  alertasAtencao: number;
+}
+
+export interface EscolaPeriodo {
+  codigo: string;
+  nome: string;
+  meses: number;
+  notaMedia: number | null;
+  notaMin: number | null;
+  /** Nota do último mês − nota do primeiro mês da escola no período. */
+  tendencia: number | null;
+  mesesComGlosa: number;
+  /** Maior sequência de meses seguidos com glosa no período. */
+  maiorSequenciaGlosa: number;
+  glosaTotal: number;
+  cronogramaTotal: number;
+  /** Notas por período (periodoKey → nota), para o mapa de calor. */
+  notas: Map<number, number | null>;
+}
+
+export interface Consolidado {
+  inicio: { ano: number; mes: number };
+  fim: { ano: number; mes: number };
+  pontos: PontoConsolidado[];
+  escolas: EscolaPeriodo[];
+  totalCronograma: number;
+  totalPagar: number;
+  totalGlosa: number;
+  pctGlosa: number;
+  /** Média das notas médias mensais. */
+  notaMediaPeriodo: number | null;
+  /** Média do % de escolas com 100% de liberação. */
+  pctConformidadeMedia: number;
+  escolasDistintas: number;
+  escolasComGlosaNoPeriodo: number;
+  /** Escolas com glosa em 2+ meses seguidos em algum momento do período. */
+  escolasReincidentes: number;
+  melhorMes: PontoConsolidado | null;
+  piorMes: PontoConsolidado | null;
+}
+
+/** Junta todos os meses até (ano, mes) inclusive. `null` se não há dados. */
+export function consolidarAte(todas: LinhaFiscalizacao[], ano: number, mes: number): Consolidado | null {
+  const limite = periodoKey(ano, mes);
+  const linhas = todas.filter((l) => periodoKey(l.ano, l.mes) <= limite);
+  if (!linhas.length) return null;
+
+  const pontos: PontoConsolidado[] = serieMensal(linhas).map((p) => {
+    const al = calcularAlertas(linhas, p.ano, p.mes);
+    const criticos = al.filter((a) => a.severidade === 'critico').length;
+    return { ...p, alertasCriticos: criticos, alertasAtencao: al.length - criticos };
+  });
+
+  const porEscola = new Map<string, LinhaFiscalizacao[]>();
+  for (const l of linhas) {
+    if (!porEscola.has(l.codigo_escola)) porEscola.set(l.codigo_escola, []);
+    porEscola.get(l.codigo_escola)!.push(l);
+  }
+  const escolas: EscolaPeriodo[] = [...porEscola.entries()].map(([codigo, ls]) => {
+    const hist = ls.sort((a, b) => periodoKey(a.ano, a.mes) - periodoKey(b.ano, b.mes));
+    const notas = hist.map((l) => l.nota).filter((n): n is number => n !== null);
+    const comNota = hist.filter((l) => l.nota !== null);
+    let maiorSeq = 0;
+    for (const l of hist) maiorSeq = Math.max(maiorSeq, mesesSeguidosComGlosa(hist, l.ano, l.mes));
+    return {
+      codigo,
+      nome: hist[hist.length - 1].escola_nome,
+      meses: hist.length,
+      notaMedia: notas.length ? arred(soma(notas) / notas.length) : null,
+      notaMin: notas.length ? Math.min(...notas) : null,
+      tendencia: comNota.length >= 2 ? arred(comNota[comNota.length - 1].nota! - comNota[0].nota!) : null,
+      mesesComGlosa: hist.filter(temGlosa).length,
+      maiorSequenciaGlosa: maiorSeq,
+      glosaTotal: arred(soma(hist.map((l) => l.diferenca))),
+      cronogramaTotal: arred(soma(hist.map((l) => l.valor_cronograma))),
+      notas: new Map(hist.map((l) => [periodoKey(l.ano, l.mes), l.nota])),
+    };
+  });
+
+  const totalCronograma = arred(soma(linhas.map((l) => l.valor_cronograma)));
+  const totalPagar = arred(soma(linhas.map((l) => l.valor_pagar)));
+  const totalGlosa = arred(soma(linhas.map((l) => l.diferenca)));
+  const medias = pontos.map((p) => p.resumo.notaMedia).filter((n): n is number => n !== null);
+  const comNota = pontos.filter((p) => p.resumo.notaMedia !== null);
+  const ordenadosNota = [...comNota].sort((a, b) => b.resumo.notaMedia! - a.resumo.notaMedia!);
+
+  return {
+    inicio: { ano: pontos[0].ano, mes: pontos[0].mes },
+    fim: { ano: pontos[pontos.length - 1].ano, mes: pontos[pontos.length - 1].mes },
+    pontos,
+    escolas,
+    totalCronograma,
+    totalPagar,
+    totalGlosa,
+    pctGlosa: totalCronograma > 0 ? arred((totalGlosa / totalCronograma) * 100) : 0,
+    notaMediaPeriodo: medias.length ? arred(soma(medias) / medias.length) : null,
+    pctConformidadeMedia: arred(soma(pontos.map((p) => p.resumo.pctConformidade)) / pontos.length, 1),
+    escolasDistintas: escolas.length,
+    escolasComGlosaNoPeriodo: escolas.filter((e) => e.mesesComGlosa > 0).length,
+    escolasReincidentes: escolas.filter((e) => e.maiorSequenciaGlosa >= LIMIARES.mesesReincidencia).length,
+    melhorMes: ordenadosNota[0] ?? null,
+    piorMes: ordenadosNota[ordenadosNota.length - 1] ?? null,
+  };
+}
