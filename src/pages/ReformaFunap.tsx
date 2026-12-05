@@ -732,6 +732,14 @@ export default function ReformaFunap() {
   };
 
   const handleSalvarResposta = async () => {
+    const total = CAMPOS_QTD.reduce((acc, c) => acc + Number(form[c] || 0), 0);
+    if (!confirm(
+      `Você vai informar ${total} item(ns) para reforma.
+
+`
+      + 'Confirme: esse número é SOMENTE de carteiras e cadeiras que PRECISAM DE REFORMA, '
+      + 'e não o total que a escola possui?',
+    )) return;
     setSaving(true);
     try {
       await invoke('salvar_resposta', {
@@ -1618,6 +1626,20 @@ export default function ReformaFunap() {
             )}
 
             <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-5 space-y-5">
+              {/* No 1º ciclo algumas escolas informaram o total de itens que possuem. */}
+              <div className="bg-amber-50 border-2 border-amber-300 rounded-lg p-4 text-sm text-amber-900 flex items-start gap-3">
+                <AlertTriangle size={22} className="shrink-0 mt-0.5 text-amber-600" />
+                <div className="space-y-1">
+                  <p className="font-bold">Informe somente os itens que PRECISAM DE REFORMA.</p>
+                  <p>
+                    Não é a quantidade total de carteiras e cadeiras que a escola possui. Conte apenas as que estão
+                    danificadas e precisam ser reformadas pela FUNAP. Se nenhuma precisa de reforma, informe 0.
+                  </p>
+                  <p className="text-xs text-amber-800">
+                    Exemplo: a escola tem 400 carteiras CJA-05 e 35 estão quebradas → informe <strong>35</strong>, não 400.
+                  </p>
+                </div>
+              </div>
               {cicloAtual > 1 && (
                 <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 text-xs text-indigo-800 flex items-start gap-2">
                   <RotateCcw size={16} className="shrink-0 mt-0.5" />
@@ -1673,7 +1695,7 @@ export default function ReformaFunap() {
                 <div className="border-2 border-emerald-200 bg-emerald-50/50 rounded-xl p-4 space-y-3">
                   <p className="font-bold text-emerald-800 text-sm">CJA-05 (Verde)</p>
                   <div>
-                    <label className="text-xs font-semibold text-slate-500">Quantidade de Carteiras</label>
+                    <label className="text-xs font-semibold text-slate-500">Carteiras que <u>precisam de reforma</u></label>
                     <input
                       type="number" min={0} disabled={statusJanela.fase !== 'aberto' || confirmado}
                       value={form.cja05_carteiras}
@@ -1682,7 +1704,7 @@ export default function ReformaFunap() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-slate-500">Quantidade de Cadeiras</label>
+                    <label className="text-xs font-semibold text-slate-500">Cadeiras que <u>precisam de reforma</u></label>
                     <input
                       type="number" min={0} disabled={statusJanela.fase !== 'aberto' || confirmado}
                       value={form.cja05_cadeiras}
@@ -1695,7 +1717,7 @@ export default function ReformaFunap() {
                 <div className="border-2 border-blue-200 bg-blue-50/50 rounded-xl p-4 space-y-3">
                   <p className="font-bold text-blue-800 text-sm">CJA-06 (Azul)</p>
                   <div>
-                    <label className="text-xs font-semibold text-slate-500">Quantidade de Carteiras</label>
+                    <label className="text-xs font-semibold text-slate-500">Carteiras que <u>precisam de reforma</u></label>
                     <input
                       type="number" min={0} disabled={statusJanela.fase !== 'aberto' || confirmado}
                       value={form.cja06_carteiras}
@@ -1704,7 +1726,7 @@ export default function ReformaFunap() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-slate-500">Quantidade de Cadeiras</label>
+                    <label className="text-xs font-semibold text-slate-500">Cadeiras que <u>precisam de reforma</u></label>
                     <input
                       type="number" min={0} disabled={statusJanela.fase !== 'aberto' || confirmado}
                       value={form.cja06_cadeiras}

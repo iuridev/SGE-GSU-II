@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { resolveViewRole } from '../lib/roles';
-import { Megaphone, X, ArrowRight, Clock } from 'lucide-react';
+import { Megaphone, X, ArrowRight, Clock, AlertTriangle } from 'lucide-react';
 
 interface Janela {
   id: string;
@@ -105,6 +105,10 @@ export function FunapReminderModal({ currentPage, onNavigate }: { currentPage: s
               ainda falta atender. Responda antes do prazo terminar.</>
             : <>Sua escola ainda não respondeu o levantamento de reforma de carteiras e cadeiras
               (conjuntos CJA-05 e CJA-06). Responda antes do prazo terminar.</>}
+        </p>
+        <p className="text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mt-3 flex items-start gap-1.5">
+          <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-600" />
+          <span>Informe <strong>somente os itens que precisam de reforma</strong> — não o total que a escola possui.</span>
         </p>
         {janela?.data_fim && (
           <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-3 flex items-center gap-1.5">
