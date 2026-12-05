@@ -125,6 +125,13 @@ export default function Sefisc() {
   };
 
   const servicoLabel = SERVICOS.find((s) => s.key === servico)?.label ?? servico;
+  // Números de contrato já vistos neste serviço — usados para barrar a
+  // importação de um arquivo de outro contrato (ex.: Merenda dentro de Limpeza).
+  const contratosConhecidos = useMemo(() => [...new Set(todas.map((l) => l.contrato).filter(Boolean))], [todas]);
+  const trocarServico = (s: Servico) => {
+    if (s === servico) return;
+    setServico(s); setPeriodoSel(null); setTodas([]); setImportacoes([]);
+  };
 
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
@@ -144,7 +151,7 @@ export default function Sefisc() {
                 key={s.key}
                 role="tab"
                 aria-selected={servico === s.key}
-                onClick={() => { if (s.key !== servico) { setServico(s.key); setPeriodoSel(null); setTodas([]); setImportacoes([]); } }}
+                onClick={() => trocarServico(s.key)}
                 className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all ${servico === s.key ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
               >
                 {s.label}
@@ -242,7 +249,7 @@ export default function Sefisc() {
           {aba === 'escolas' && (
             <ListaEscolas servico={servico} ano={ano} mes={mes} doMes={doMes} doMesAnterior={doMesAnterior} alertas={alertas} todas={todas} onAbrirEscola={setEscolaAberta} />
           )}
-          {aba === 'importacoes' && <ListaImportacoes importacoes={importacoes} onMudou={carregar} />}
+          {aba === 'importacoes' && <ListaImportacoes importacoes={importacoes} todas={todas} onMudou={carregar} />}
         </>
       )}
 
@@ -250,6 +257,9 @@ export default function Sefisc() {
         <ModalImportar
           servico={servico}
           importacoes={importacoes}
+          contratosConhecidos={contratosConhecidos}
+          carregandoServico={carregando}
+          onTrocarServico={trocarServico}
           onFechar={() => setShowImportar(false)}
           onImportado={async (a, m) => {
             setShowImportar(false);
@@ -877,7 +887,16 @@ function FichaEscola({ codigo, todas, onFechar }: { codigo: string; todas: Linha
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-function ListaImportacoes({ importacoes, onMudou }: { importacoes: Importacao[]; onMudou: () => void }) {
+function ListaImportacoes({ importacoes, todas, onMudou }: { importacoes: Importacao[]; todas: LinhaFiscalizacao[]; onMudou: () => void }) {
+  const contratoPor = useMemo(() => {
+    const m = new Map<number, Set<string>>();
+    for (const l of todas) {
+      const k = periodoKey(l.ano, l.mes);
+      if (!m.has(k)) m.set(k, new Set());
+      if (l.contrato) m.get(k)!.add(l.contrato);
+    }
+    return m;
+  }, [todas]);
   const [excluindo, setExcluindo] = useState<string | null>(null);
   const excluir = async (imp: Importacao) => {
     if (!window.confirm(`Excluir a importação de ${nomePeriodo(imp.ano, imp.mes)}? O mês deixa de aparecer no painel (a linha fica marcada como excluída na planilha).`)) return;
@@ -898,6 +917,7 @@ function ListaImportacoes({ importacoes, onMudou }: { importacoes: Importacao[];
         <thead>
           <tr className="text-left text-xs text-slate-500 bg-slate-50">
             <th className="px-5 py-3 font-semibold">Mês de referência</th>
+            <th className="px-5 py-3 font-semibold">Contrato</th>
             <th className="px-5 py-3 font-semibold text-right">Escolas</th>
             <th className="px-5 py-3 font-semibold">Origem</th>
             <th className="px-5 py-3 font-semibold">Importado em</th>
@@ -908,6 +928,7 @@ function ListaImportacoes({ importacoes, onMudou }: { importacoes: Importacao[];
           {importacoes.map((i) => (
             <tr key={i.id} className="border-t border-slate-100">
               <td className="px-5 py-3 font-semibold text-slate-800">{nomePeriodo(i.ano, i.mes)}</td>
+              <td className="px-5 py-3 text-slate-600">{[...(contratoPor.get(periodoKey(i.ano, i.mes)) ?? [])].join(', ') || '—'}</td>
               <td className="px-5 py-3 text-right tabular-nums">{i.total_escolas}</td>
               <td className="px-5 py-3">
                 {i.fonte_url ? (
@@ -933,9 +954,12 @@ function ListaImportacoes({ importacoes, onMudou }: { importacoes: Importacao[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-function ModalImportar({ servico, importacoes, onFechar, onImportado }: {
-  servico: Servico; importacoes: Importacao[]; onFechar: () => void; onImportado: (ano: number, mes: number) => void;
+function ModalImportar({ servico, importacoes, contratosConhecidos, carregandoServico, onTrocarServico, onFechar, onImportado }: {
+  servico: Servico; importacoes: Importacao[]; contratosConhecidos: string[]; carregandoServico: boolean;
+  onTrocarServico: (s: Servico) => void; onFechar: () => void; onImportado: (ano: number, mes: number) => void;
 }) {
+  const [contratoConfirmado, setContratoConfirmado] = useState(false);
+  useEffect(() => { setContratoConfirmado(false); }, [servico]);
   const [modo, setModo] = useState<'link' | 'arquivo'>('link');
   const [link, setLink] = useState('');
   const [arquivoNome, setArquivoNome] = useState<string | null>(null);
@@ -989,7 +1013,8 @@ function ModalImportar({ servico, importacoes, onFechar, onImportado }: {
 
   const confirmar = async () => {
     if (!leitura?.linhas.length) return;
-    if (jaExiste && !window.confirm(`${nomePeriodo(ano, mes)} já foi importado (${jaExiste.total_escolas} escolas). Substituir pelos dados desta planilha?`)) return;
+    if (bloqueado) return;
+    if (jaExiste && !window.confirm(`${rotuloServico(servico)} — ${nomePeriodo(ano, mes)} já foi importado (${jaExiste.total_escolas} escolas). Substituir pelos dados desta planilha?`)) return;
     setSalvando(true);
     try {
       // Vincula ao cadastro de escolas pelo código CIE, quando houver.
@@ -1012,6 +1037,10 @@ function ModalImportar({ servico, importacoes, onFechar, onImportado }: {
   };
 
   const previa = leitura ? resumirMes(leitura.linhas) : null;
+  const contratosArquivo = leitura ? [...new Set(leitura.linhas.map((l) => l.contrato).filter(Boolean))] : [];
+  const contratoDivergente = !carregandoServico && contratosConhecidos.length > 0 &&
+    contratosArquivo.some((c) => !contratosConhecidos.includes(c));
+  const bloqueado = carregandoServico || (contratoDivergente && !contratoConfirmado);
   const periodoDivergente = leitura?.periodo && (leitura.periodo.ano !== ano || leitura.periodo.mes !== mes);
 
   return (
@@ -1022,6 +1051,20 @@ function ModalImportar({ servico, importacoes, onFechar, onImportado }: {
           <button onClick={onFechar} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Fechar"><X size={18} /></button>
         </div>
         <div className="p-6 space-y-5">
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Contrato de destino</label>
+            <div className="flex gap-2 mt-1">
+              {SERVICOS.map((s) => (
+                <button
+                  key={s.key}
+                  onClick={() => onTrocarServico(s.key)}
+                  className={`flex-1 py-2.5 rounded-lg border-2 text-sm font-bold transition-all ${servico === s.key ? 'border-blue-700 bg-blue-50 text-blue-800' : 'border-slate-200 text-slate-500 hover:border-slate-300'}`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="flex gap-1 bg-slate-100 p-1 rounded-xl text-sm">
             {([['link', 'Link do Google Drive', Link2], ['arquivo', 'Enviar arquivo .xlsx', FileSpreadsheet]] as const).map(([k, l, Icon]) => (
               <button key={k} onClick={() => { setModo(k); setLeitura(null); }} className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg font-semibold ${modo === k ? 'bg-white shadow-sm text-slate-900' : 'text-slate-500'}`}>
@@ -1069,6 +1112,21 @@ function ModalImportar({ servico, importacoes, onFechar, onImportado }: {
                   Período na planilha: <strong>{leitura.periodosEncontrados.join(', ') || 'não informado'}</strong>
                 </p>
               </div>
+              {contratoDivergente && (
+                <div className="text-xs text-red-900 bg-red-50 border border-red-300 rounded-lg p-3 space-y-2">
+                  <div className="flex items-start gap-2 font-semibold">
+                    <AlertOctagon size={15} className="shrink-0 mt-0.5" />
+                    <span>
+                      Este arquivo é do contrato {contratosArquivo.join(', ')}, mas os dados de {rotuloServico(servico)} já importados são do
+                      contrato {contratosConhecidos.join(', ')}. Confira se escolheu o contrato de destino certo acima.
+                    </span>
+                  </div>
+                  <label className="flex items-center gap-2 pl-6 cursor-pointer">
+                    <input type="checkbox" checked={contratoConfirmado} onChange={(e) => setContratoConfirmado(e.target.checked)} />
+                    O contrato de {rotuloServico(servico)} mudou — importar mesmo assim.
+                  </label>
+                </div>
+              )}
               {periodoDivergente && (
                 <div className="flex items-start gap-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3">
                   <AlertTriangle size={15} className="shrink-0 mt-0.5" /> O mês escolhido é diferente do mês informado na planilha. Confira antes de importar.
@@ -1076,7 +1134,7 @@ function ModalImportar({ servico, importacoes, onFechar, onImportado }: {
               )}
               {jaExiste && (
                 <div className="flex items-start gap-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3">
-                  <AlertTriangle size={15} className="shrink-0 mt-0.5" /> {nomePeriodo(ano, mes)} já foi importado. Ao confirmar, os dados desse mês serão substituídos.
+                  <AlertTriangle size={15} className="shrink-0 mt-0.5" /> {rotuloServico(servico)} — {nomePeriodo(ano, mes)} já foi importado. Ao confirmar, os dados desse mês de {rotuloServico(servico)} serão substituídos.
                 </div>
               )}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1124,11 +1182,11 @@ function ModalImportar({ servico, importacoes, onFechar, onImportado }: {
         <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-2xl">
           <button onClick={onFechar} className="px-4 py-2 text-sm text-slate-600 rounded-lg hover:bg-slate-100">Cancelar</button>
           <button
-            onClick={confirmar} disabled={!leitura?.linhas.length || salvando}
+            onClick={confirmar} disabled={!leitura?.linhas.length || salvando || bloqueado}
             className="flex items-center gap-2 px-5 py-2 bg-blue-700 text-white rounded-lg text-sm font-semibold hover:bg-blue-800 disabled:opacity-50"
           >
             {salvando ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-            {jaExiste ? 'Substituir mês' : 'Importar'}
+            {carregandoServico ? 'Carregando…' : `${jaExiste ? 'Substituir mês' : 'Importar'} em ${rotuloServico(servico)}`}
           </button>
         </div>
       </div>
