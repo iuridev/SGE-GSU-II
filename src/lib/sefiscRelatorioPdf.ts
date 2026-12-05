@@ -1,4 +1,4 @@
-// Relatório mensal em PDF da SEFISC (contrato de limpeza) para a chefia:
+// Relatório mensal em PDF da SEFISC (por contrato: limpeza, merenda…) para a chefia:
 // resumo executivo, indicadores com comparação ao mês anterior, evolução dos
 // últimos meses, distribuição por faixa de liberação, escolas que exigem
 // atenção e a tabela completa do mês.
@@ -6,6 +6,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { addTimbradoAllPages, TIMBRADO_FOOTER_H, TIMBRADO_HEADER_H } from './pdfTimbrado';
 import {
+  rotuloServico, type Servico,
   FAIXAS_LIBERACAO, LIMIARES, brl, maioresMelhoras, nomePeriodo, num, textoResumoExecutivo,
   type Alerta, type LinhaFiscalizacao, type PontoSerie, type ResumoMes,
 } from './sefisc';
@@ -21,6 +22,7 @@ function hexParaRgb(hex: string): [number, number, number] {
 }
 
 export interface DadosRelatorioSefisc {
+  servico: Servico;
   ano: number;
   mes: number;
   linhas: LinhaFiscalizacao[];
@@ -72,7 +74,7 @@ export function gerarRelatorioSefiscPdf(d: DadosRelatorioSefisc): void {
   // ── Cabeçalho ──────────────────────────────────────────────────────────
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('RELATÓRIO MENSAL DE FISCALIZAÇÃO — SERVIÇO DE LIMPEZA', pageW / 2, y, { align: 'center' });
+  doc.text(`RELATÓRIO MENSAL DE FISCALIZAÇÃO — SERVIÇO DE ${rotuloServico(d.servico).toUpperCase()}`, pageW / 2, y, { align: 'center' });
   y += 6;
   doc.setFontSize(11);
   doc.text(`Período de referência: ${nomePeriodo(ano, mes)}`, pageW / 2, y, { align: 'center' });
@@ -130,7 +132,7 @@ export function gerarRelatorioSefiscPdf(d: DadosRelatorioSefisc): void {
   tituloSecao('1. Resumo executivo', 20);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  for (const p of textoResumoExecutivo(ano, mes, r, ra, d.alertas)) {
+  for (const p of textoResumoExecutivo(d.servico, ano, mes, r, ra, d.alertas)) {
     const linhas = doc.splitTextToSize(p, larguraUtil);
     garantirEspaco(linhas.length * 4.2 + 2);
     doc.text(linhas, margin, y, { align: 'justify', maxWidth: larguraUtil });
@@ -310,5 +312,5 @@ export function gerarRelatorioSefiscPdf(d: DadosRelatorioSefisc): void {
     doc.text(`Página ${i} de ${total}`, pageW - margin, pageH - 3, { align: 'right' });
   }
 
-  doc.save(`Relatorio_SEFISC_Limpeza_${ano}-${String(mes).padStart(2, '0')}.pdf`);
+  doc.save(`Relatorio_SEFISC_${rotuloServico(d.servico)}_${ano}-${String(mes).padStart(2, '0')}.pdf`);
 }

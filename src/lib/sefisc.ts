@@ -9,10 +9,11 @@
 //   Valor Cronograma | Valor a Pagar | Diferença
 // "Diferença" = Valor Cronograma − Valor a Pagar, ou seja, a GLOSA do mês.
 
-export type Servico = 'LIMPEZA';
+export type Servico = 'LIMPEZA' | 'MERENDA';
 
 export const SERVICOS: { key: Servico; label: string }[] = [
   { key: 'LIMPEZA', label: 'Limpeza' },
+  { key: 'MERENDA', label: 'Merenda' },
 ];
 
 export interface LinhaFiscalizacao {
@@ -446,7 +447,10 @@ export const brl = (n: number) => n.toLocaleString('pt-BR', { style: 'currency',
 export const num = (n: number | null, casas = 2) =>
   n === null ? '—' : n.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
 
+export const rotuloServico = (s: Servico) => SERVICOS.find((x) => x.key === s)?.label ?? s;
+
 export function textoResumoExecutivo(
+  servico: Servico,
   ano: number,
   mes: number,
   atual: ResumoMes,
@@ -455,7 +459,7 @@ export function textoResumoExecutivo(
 ): string[] {
   const p: string[] = [];
   const criticos = alertas.filter((a) => a.severidade === 'critico').length;
-  let s = `Em ${nomePeriodo(ano, mes)} foram fiscalizadas ${atual.escolas} unidades escolares no contrato de limpeza, ` +
+  let s = `Em ${nomePeriodo(ano, mes)} foram fiscalizadas ${atual.escolas} unidades escolares no contrato de ${rotuloServico(servico).toLowerCase()}, ` +
     `com nota média de ${num(atual.notaMedia)}`;
   if (anterior?.notaMedia != null && atual.notaMedia != null) {
     const d = arred(atual.notaMedia - anterior.notaMedia);
