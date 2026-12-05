@@ -25,8 +25,11 @@ const RESPOSTAS_COLUMNS = [
   'atendimento', 'atendimento_motivo', 'atendimento_por', 'atendimento_em',
   'atend_cja05_carteiras', 'atend_cja05_cadeiras', 'atend_cja06_carteiras', 'atend_cja06_cadeiras',
   'secomse_enviado_em', 'secomse_registrado_por',
+  // Ciclo de levantamento (vazio = 1). Cada ciclo tem uma resposta por escola;
+  // as dos ciclos anteriores ficam intactas para comparação.
+  'ciclo', 'pendente_anterior',
 ]
-const CAMPOS_QTD = ['cja05_carteiras', 'cja05_cadeiras', 'cja06_carteiras', 'cja06_cadeiras']
+const CAMPOS_QTD =['cja05_carteiras', 'cja05_cadeiras', 'cja06_carteiras', 'cja06_cadeiras']
 const ROTULO_QTD: Record<string, string> = {
   cja05_carteiras: 'Carteiras CJA-05',
   cja05_cadeiras: 'Cadeiras CJA-05',
@@ -38,8 +41,13 @@ const HISTORICO_COLUMNS = [
   'dados_antes', 'dados_depois', 'autor_id', 'autor_nome', 'data_hora',
 ]
 const JANELA_COLUMNS = [
-  'id', 'data_inicio', 'data_fim', 'ativo', 'autor_id', 'autor_nome', 'data_registro',
+  'id', 'data_inicio', 'data_fim', 'ativo', 'autor_id', 'autor_nome', 'data_registro', 'ciclo',
 ]
+// Ciclos de levantamento. Sem linhas = só existe o Ciclo 1 (levantamento
+// inicial). Um ciclo novo pede às escolas que respondam de novo, já trazendo
+// o que ainda falta atender do ciclo anterior.
+const CICLOS_SHEET = 'Reforma_FUNAP_Ciclos'
+const CICLOS_COLUMNS = ['id', 'numero', 'descricao', 'autor_id', 'autor_nome', 'data_registro']
 // Capacidade informada pela FUNAP. Cada edição vira uma linha nova (a última
 // vale) — mesmo padrão da Janela, para manter o histórico de alterações.
 const CAPACIDADE_SHEET = 'Reforma_FUNAP_Capacidade'
@@ -48,6 +56,8 @@ const CAPACIDADE_SHEET = 'Reforma_FUNAP_Capacidade'
 const CAPACIDADE_COLUMNS = [
   'id', 'cja05_carteiras', 'cja05_cadeiras', 'cja06_carteiras', 'cja06_cadeiras',
   'observacao', 'autor_id', 'autor_nome', 'data_registro', 'lote',
+  // ciclo vazio = 1. excluido_em preenchido = lote excluído (cadastrado por engano).
+  'ciclo', 'excluido_em', 'excluido_por',
 ]
 // Decisão de atendimento por escola × lote — a mesma escola pode ser atendida
 // em parte no Lote 1 e completar no Lote 2, cada lote com sua logística.
@@ -61,11 +71,17 @@ const ATENDIMENTOS_COLUMNS = [
   'transporte', 'data_prevista_transporte', 'quantidade_viagens',
   'logistica_atualizada_por', 'logistica_atualizada_em',
   'secomse_enviado_em', 'secomse_registrado_por',
+  // A própria escola acusa que o transporte levou e trouxe os itens.
+  'recebimento_data', 'recebimento_obs', 'recebimento_por', 'recebimento_em',
+  // Linha de um lote excluído — ignorada em todas as contas.
+  'excluido_em', 'excluido_por',
 ]
 // Colunas que antes dos lotes ficavam na própria resposta (mesmos nomes).
-const COLUNAS_MIGRADAS = ATENDIMENTOS_COLUMNS.slice(5)
+const COLUNAS_MIGRADAS = ATENDIMENTOS_COLUMNS.slice(5, 20)
 
+// Lote e ciclo vazios = 1 (registros anteriores a lotes/ciclos).
 const loteDe = (v: unknown) => Math.max(1, parseInt(String(v ?? ''), 10) || 1)
+const cicloDe = loteDe
 
 type Profile = { role: string; school_id: string | null; full_name: string | null }
 
@@ -152,14 +168,60 @@ async function getJanelaAtual(doc: any) {
 }
 
 // Capacidade vigente de cada lote (a última linha do lote vale) + histórico.
+// Linhas de lote excluído ficam fora. O ciclo do lote é o da primeira linha
+// dele (o lote pertence ao ciclo em que foi aberto).
 async function getCapacidades(doc: any) {
   const sheet = await getOrCreateSheet(doc, CAPACIDADE_SHEET, CAPACIDADE_COLUMNS)
-  const rows = await sheet.getRows()
-  const historico = rows.map((r: any) => ({ ...rowToObject(r, CAPACIDADE_COLUMNS), lote: String(loteDe(r.get('lote'))) }))
+  const rows = (await sheet.getRows()).filter((r: any) => !r.get('excluido_em'))
+  const historico = rows.map((r: any) => ({
+    ...rowToObject(r, CAPACIDADE_COLUMNS),
+    lote: String(loteDe(r.get('lote'))),
+    ciclo: String(cicloDe(r.get('ciclo'))),
+  }))
+  const cicloDoLote: Record<string, string> = {}
   const porLote: Record<string, any> = {}
-  for (const h of historico) porLote[h.lote] = h
+  for (const h of historico) {
+    if (!cicloDoLote[h.lote]) cicloDoLote[h.lote] = h.ciclo
+    porLote[h.lote] = { ...h, ciclo: cicloDoLote[h.lote] }
+  }
   const ultimoLote = Math.max(1, ...Object.keys(porLote).map(Number))
-  return { porLote, historico, ultimoLote }
+  return { sheet, porLote, historico, ultimoLote, cicloDoLote: (l: number) => Number(cicloDoLote[String(l)] || 1) }
+}
+
+// Ciclos de levantamento (sempre há ao menos o Ciclo 1, implícito).
+async function getCiclos(doc: any) {
+  const sheet = await getOrCreateSheet(doc, CICLOS_SHEET, CICLOS_COLUMNS)
+  const rows = await sheet.getRows()
+  const ciclos = [
+    { id: 'ciclo-1', numero: '1', descricao: 'Levantamento inicial', autor_nome: '', data_registro: '' },
+    ...rows.map((r: any) => ({ ...rowToObject(r, CICLOS_COLUMNS), numero: String(cicloDe(r.get('numero'))) }))
+      .filter((c: any) => c.numero !== '1'),
+  ]
+  const atual = Math.max(...ciclos.map(c => Number(c.numero)))
+  return { sheet, ciclos, atual }
+}
+
+// O que ainda falta atender da escola no último ciclo anterior em que ela
+// respondeu: solicitado − atendido (decidido como ATENDIDA em algum lote).
+// É o ponto de partida do formulário no ciclo novo — a escola pode editar.
+async function calcularPendenteAnterior(doc: any, escolaId: string, cicloAtual: number) {
+  const respostasSheet = await getOrCreateSheet(doc, RESPOSTAS_SHEET, RESPOSTAS_COLUMNS)
+  const anteriores = (await respostasSheet.getRows())
+    .filter((r: any) => r.get('escola_id') === escolaId && cicloDe(r.get('ciclo')) < cicloAtual)
+    .sort((a: any, b: any) => cicloDe(b.get('ciclo')) - cicloDe(a.get('ciclo')))
+  const base = anteriores[0]
+  if (!base) return null
+  const { rows } = await getAtendimentos(doc)
+  const daResposta = rows.filter((r: any) => r.get('resposta_id') === base.get('id'))
+  const solicitado: Record<string, number> = {}
+  const atendido: Record<string, number> = {}
+  const pendente: Record<string, number> = {}
+  for (const campo of CAMPOS_QTD) {
+    solicitado[campo] = Number(base.get(campo) || 0)
+    atendido[campo] = daResposta.reduce((acc: number, r: any) => acc + qtdAtendidaRow(r, campo), 0)
+    pendente[campo] = Math.max(0, solicitado[campo] - atendido[campo])
+  }
+  return { ciclo: String(cicloDe(base.get('ciclo'))), resposta_id: base.get('id'), solicitado, atendido, pendente }
 }
 
 // Antes dos lotes, a decisão de atendimento e a logística ficavam em colunas da
@@ -183,7 +245,8 @@ async function getAtendimentos(doc: any) {
       rows = await sheet.getRows()
     }
   }
-  return { sheet, rows }
+  // Linhas de lote excluído não contam em nada (saldo, restante, listagens).
+  return { sheet, rows: rows.filter((r: any) => !r.get('excluido_em')) }
 }
 
 const qtdAtendidaRow = (r: any, campo: string) =>
@@ -248,21 +311,23 @@ Deno.serve(async (req) => {
       case 'definir_capacidade': {
         exigirRegionalAdmin(p)
         const lote = loteDe(body.lote)
-        const { porLote, ultimoLote } = await getCapacidades(doc)
+        const { sheet, porLote, ultimoLote } = await getCapacidades(doc)
         // Só abre o lote seguinte depois que o atual tem capacidade cadastrada.
         const proximo = porLote[String(ultimoLote)] ? ultimoLote + 1 : ultimoLote
         if (lote > proximo) throw new Error(`Cadastre a capacidade do Lote ${proximo} antes.`)
+        // Lote novo pertence ao ciclo vigente; editar um lote mantém o ciclo dele.
+        const ciclo = porLote[String(lote)]?.ciclo ?? String((await getCiclos(doc)).atual)
         const valores: Record<string, string> = {}
         for (const campo of CAMPOS_QTD) {
           const v = Number(body[campo] ?? 0)
           if (!Number.isInteger(v) || v < 0) throw new Error('As quantidades da capacidade devem ser números inteiros não negativos.')
           valores[campo] = String(v)
         }
-        const sheet = await getOrCreateSheet(doc, CAPACIDADE_SHEET, CAPACIDADE_COLUMNS)
         await sheet.addRow({
           id: crypto.randomUUID(),
           ...valores,
           lote: String(lote),
+          ciclo,
           observacao: String(body.observacao ?? '').trim(),
           autor_id: user.id,
           autor_nome: autorNome,
@@ -271,9 +336,106 @@ Deno.serve(async (req) => {
         return ok(corsHeaders, { success: true })
       }
 
+      // Exclui um lote cadastrado por engano — só o último, para a numeração
+      // continuar sem buracos. Nada é apagado da planilha: as linhas de
+      // capacidade e de atendimento do lote ganham excluido_em e deixam de
+      // contar. Bloqueia se alguma escola já confirmou o recebimento no lote.
+      case 'excluir_lote': {
+        exigirRegionalAdmin(p)
+        const lote = loteDe(body.lote)
+        const { sheet: capSheet, ultimoLote } = await getCapacidades(doc)
+        const { rows: atendRows } = await getAtendimentos(doc)
+        const ultimoComAtendimento = Math.max(ultimoLote, ...atendRows.map((r: any) => loteDe(r.get('lote'))))
+        if (lote !== ultimoComAtendimento) throw new Error(`Só é possível excluir o último lote (Lote ${ultimoComAtendimento}).`)
+        if (lote === 1) throw new Error('O Lote 1 não pode ser excluído.')
+
+        const doLote = atendRows.filter((r: any) => loteDe(r.get('lote')) === lote)
+        const comRecebimento = doLote.filter((r: any) => r.get('recebimento_data'))
+        if (comRecebimento.length > 0) {
+          throw new Error(`Não é possível excluir: ${comRecebimento.length} escola(s) já confirmaram o recebimento neste lote.`)
+        }
+
+        const agora = new Date().toISOString()
+        const capRows = (await capSheet.getRows()).filter((r: any) => !r.get('excluido_em') && loteDe(r.get('lote')) === lote)
+        for (const r of capRows) {
+          r.set('excluido_em', agora)
+          r.set('excluido_por', autorNome)
+          await r.save()
+        }
+        const historicoSheet = await getOrCreateSheet(doc, HISTORICO_SHEET, HISTORICO_COLUMNS)
+        const historicoRows = []
+        for (const r of doLote) {
+          r.set('excluido_em', agora)
+          r.set('excluido_por', autorNome)
+          await r.save()
+          if (r.get('atendimento')) {
+            historicoRows.push({
+              id: crypto.randomUUID(),
+              resposta_id: r.get('resposta_id'),
+              escola_id: r.get('escola_id'),
+              escola_nome: r.get('escola_nome') ?? '',
+              acao: 'exclusao_lote',
+              dados_antes: JSON.stringify({ lote: String(lote), atendimento: r.get('atendimento') }),
+              dados_depois: JSON.stringify({ lote: String(lote), motivo: String(body.motivo ?? '').trim() }),
+              autor_id: user.id,
+              autor_nome: autorNome,
+              data_hora: agora,
+            })
+          }
+        }
+        if (historicoRows.length > 0) await historicoSheet.addRows(historicoRows)
+        return ok(corsHeaders, { success: true, capacidades: capRows.length, atendimentos: doLote.length })
+      }
+
       case 'obter_janela': {
         const janela = await getJanelaAtual(doc)
-        return ok(corsHeaders, { janela, status: janelaEstaAberta(janela) })
+        const { atual } = await getCiclos(doc)
+        return ok(corsHeaders, { janela, status: janelaEstaAberta(janela), ciclo_atual: String(atual) })
+      }
+
+      case 'listar_ciclos': {
+        const { ciclos, atual } = await getCiclos(doc)
+        return ok(corsHeaders, { ciclos, atual: String(atual) })
+      }
+
+      // Abre um novo ciclo de levantamento: as escolas respondem de novo (o
+      // formulário já vem com o que falta atender do ciclo anterior). As
+      // respostas dos ciclos anteriores não mudam. Já grava o prazo do ciclo.
+      case 'novo_ciclo': {
+        exigirRegionalAdmin(p)
+        if (!body.data_inicio || !body.data_fim) throw new Error('Informe o prazo de preenchimento do novo ciclo.')
+        if (new Date(body.data_fim) <= new Date(body.data_inicio)) throw new Error('A data de fim deve ser depois da data de início.')
+        const { sheet, atual } = await getCiclos(doc)
+        const numero = atual + 1
+        const agora = new Date().toISOString()
+        await sheet.addRow({
+          id: crypto.randomUUID(),
+          numero: String(numero),
+          descricao: String(body.descricao ?? '').trim(),
+          autor_id: user.id,
+          autor_nome: autorNome,
+          data_registro: agora,
+        })
+        const janelaSheet = await getOrCreateSheet(doc, JANELA_SHEET, JANELA_COLUMNS)
+        await janelaSheet.addRow({
+          id: crypto.randomUUID(),
+          data_inicio: String(body.data_inicio),
+          data_fim: String(body.data_fim),
+          ativo: 'TRUE',
+          autor_id: user.id,
+          autor_nome: autorNome,
+          data_registro: agora,
+          ciclo: String(numero),
+        })
+        return ok(corsHeaders, { success: true, numero })
+      }
+
+      // Ponto de partida do formulário da escola no ciclo vigente.
+      case 'obter_pendente_anterior': {
+        if (p.role !== 'school_manager' || !p.school_id) throw new Error('Apenas escolas usam esta informação.')
+        const { atual } = await getCiclos(doc)
+        const pendente = await calcularPendenteAnterior(doc, String(p.school_id), atual)
+        return ok(corsHeaders, { ciclo_atual: String(atual), pendente })
       }
 
       case 'definir_janela': {
@@ -283,6 +445,7 @@ Deno.serve(async (req) => {
           throw new Error('A data de fim deve ser depois da data de início.')
         }
         const sheet = await getOrCreateSheet(doc, JANELA_SHEET, JANELA_COLUMNS)
+        const { atual } = await getCiclos(doc)
         await sheet.addRow({
           id: crypto.randomUUID(),
           data_inicio: String(body.data_inicio),
@@ -291,6 +454,7 @@ Deno.serve(async (req) => {
           autor_id: user.id,
           autor_nome: autorNome,
           data_registro: new Date().toISOString(),
+          ciclo: String(atual),
         })
         return ok(corsHeaders, { success: true })
       }
@@ -299,23 +463,25 @@ Deno.serve(async (req) => {
         exigirRegionalAdmin(p)
         const sheet = await getOrCreateSheet(doc, JANELA_SHEET, JANELA_COLUMNS)
         const rows = await sheet.getRows()
-        const janelas = rows.map((r: any) => rowToObject(r, JANELA_COLUMNS)).reverse()
+        const janelas = rows.map((r: any) => ({ ...rowToObject(r, JANELA_COLUMNS), ciclo: String(cicloDe(r.get('ciclo'))) })).reverse()
         return ok(corsHeaders, janelas)
       }
 
+      // Respostas de todos os ciclos (campo `ciclo` normalizado).
       case 'listar_respostas': {
         const sheet = await getOrCreateSheet(doc, RESPOSTAS_SHEET, RESPOSTAS_COLUMNS)
         const rows = await sheet.getRows()
-        let respostas = rows.map((r: any) => rowToObject(r, RESPOSTAS_COLUMNS))
+        let respostas = rows.map((r: any) => ({ ...rowToObject(r, RESPOSTAS_COLUMNS), ciclo: String(cicloDe(r.get('ciclo'))) }))
         if (p.role === 'school_manager') {
           respostas = respostas.filter((r: any) => r.escola_id === p.school_id)
         }
         return ok(corsHeaders, respostas)
       }
 
-      // Decisão é visível só para admin/supervisor/dirigente — a escola não vê.
+      // Admin/supervisor/dirigente veem todas as decisões. A escola vê só os
+      // atendimentos em que foi selecionada (ATENDIDA), sem o motivo interno,
+      // para poder acusar o recebimento.
       case 'listar_atendimentos': {
-        if (p.role === 'school_manager') throw new Error('Seu perfil não tem acesso a esta informação.')
         const { rows } = await getAtendimentos(doc)
         // Se duas leituras simultâneas migraram o legado em dobro, vale a primeira.
         const unicos = new Map<string, any>()
@@ -323,10 +489,65 @@ Deno.serve(async (req) => {
           const chave = `${r.get('resposta_id')}|${loteDe(r.get('lote'))}`
           if (!unicos.has(chave)) unicos.set(chave, r)
         }
-        const atendimentos = [...unicos.values()]
+        let atendimentos = [...unicos.values()]
           .filter((r: any) => r.get('atendimento'))
           .map((r: any) => ({ ...rowToObject(r, ATENDIMENTOS_COLUMNS), lote: String(loteDe(r.get('lote'))) }))
+        if (p.role === 'school_manager') {
+          atendimentos = atendimentos
+            .filter((a: any) => a.escola_id === String(p.school_id) && a.atendimento === 'ATENDIDA')
+            .map((a: any) => ({ ...a, atendimento_motivo: '', atendimento_por: '' }))
+        }
         return ok(corsHeaders, atendimentos)
+      }
+
+      // A escola selecionada num lote acusa o atendimento: o transporte levou
+      // e trouxe os itens corretamente, na data informada. desfazer=true (só
+      // regional_admin) limpa o registro.
+      case 'confirmar_recebimento': {
+        if (!body.atendimento_id) throw new Error('Atendimento não informado.')
+        const desfazer = body.desfazer === true
+        if (desfazer) exigirRegionalAdmin(p)
+        else if (p.role !== 'school_manager' || !p.school_id) throw new Error('Apenas a escola atendida pode confirmar o recebimento.')
+
+        const { rows } = await getAtendimentos(doc)
+        const row = rows.find((r: any) => r.get('id') === String(body.atendimento_id))
+        if (!row || row.get('atendimento') !== 'ATENDIDA') throw new Error('Atendimento não encontrado.')
+        if (!desfazer && row.get('escola_id') !== String(p.school_id)) throw new Error('Este atendimento não é da sua escola.')
+
+        const dataAtendimento = String(body.data_atendimento ?? '')
+        if (!desfazer) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dataAtendimento)) throw new Error('Informe a data do atendimento.')
+          const hojeSp = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10)
+          if (dataAtendimento > hojeSp) throw new Error('A data do atendimento não pode ser no futuro.')
+          if (body.declaracao !== true) throw new Error('Confirme a declaração de que o transporte levou e trouxe os itens corretamente.')
+        }
+
+        const lote = String(loteDe(row.get('lote')))
+        const agora = new Date().toISOString()
+        const dadosAntes = { lote, recebimento_data: row.get('recebimento_data') ?? '', recebimento_obs: row.get('recebimento_obs') ?? '' }
+        const dadosDepois = desfazer
+          ? { lote, recebimento_data: '', recebimento_obs: '' }
+          : { lote, recebimento_data: dataAtendimento, recebimento_obs: String(body.observacao ?? '').trim() }
+        row.set('recebimento_data', dadosDepois.recebimento_data)
+        row.set('recebimento_obs', dadosDepois.recebimento_obs)
+        row.set('recebimento_por', desfazer ? '' : autorNome)
+        row.set('recebimento_em', desfazer ? '' : agora)
+        await row.save()
+
+        const historicoSheet = await getOrCreateSheet(doc, HISTORICO_SHEET, HISTORICO_COLUMNS)
+        await historicoSheet.addRow({
+          id: crypto.randomUUID(),
+          resposta_id: row.get('resposta_id'),
+          escola_id: row.get('escola_id'),
+          escola_nome: row.get('escola_nome') ?? '',
+          acao: 'recebimento',
+          dados_antes: JSON.stringify(dadosAntes),
+          dados_depois: JSON.stringify(dadosDepois),
+          autor_id: user.id,
+          autor_nome: autorNome,
+          data_hora: agora,
+        })
+        return ok(corsHeaders, { success: true })
       }
 
       case 'salvar_resposta': {
@@ -343,9 +564,12 @@ Deno.serve(async (req) => {
           if (!Number.isFinite(v) || v < 0) throw new Error('As quantidades informadas devem ser números válidos e não negativos.')
         }
 
+        // A resposta é sempre do ciclo vigente — as de ciclos anteriores não
+        // são tocadas.
+        const { atual: cicloAtual } = await getCiclos(doc)
         const sheet = await getOrCreateSheet(doc, RESPOSTAS_SHEET, RESPOSTAS_COLUMNS)
         const rows = await sheet.getRows()
-        const existente = rows.find((r: any) => r.get('escola_id') === String(p.school_id))
+        const existente = rows.find((r: any) => r.get('escola_id') === String(p.school_id) && cicloDe(r.get('ciclo')) === cicloAtual)
         const agora = new Date().toISOString()
 
         const novosValores = {
@@ -354,6 +578,7 @@ Deno.serve(async (req) => {
           cja06_carteiras: String(body.cja06_carteiras ?? 0),
           cja06_cadeiras: String(body.cja06_cadeiras ?? 0),
         }
+        const dadosHistorico = { ...novosValores, ciclo: String(cicloAtual) }
 
         const historicoSheet = await getOrCreateSheet(doc, HISTORICO_SHEET, HISTORICO_COLUMNS)
 
@@ -382,8 +607,8 @@ Deno.serve(async (req) => {
             escola_id: String(p.school_id),
             escola_nome: existente.get('escola_nome') ?? '',
             acao: 'edicao',
-            dados_antes: JSON.stringify(dadosAntes),
-            dados_depois: JSON.stringify(novosValores),
+            dados_antes: JSON.stringify({ ...dadosAntes, ciclo: String(cicloAtual) }),
+            dados_depois: JSON.stringify(dadosHistorico),
             autor_id: user.id,
             autor_nome: autorNome,
             data_hora: agora,
@@ -391,6 +616,11 @@ Deno.serve(async (req) => {
         } else {
           const { data: escola } = await supabase.from('schools').select('id, name, cie_code').eq('id', p.school_id).single()
           const novaId = crypto.randomUUID()
+          // Guarda o pendente do ciclo anterior no momento da resposta — é a
+          // base de comparação entre os ciclos.
+          const pendenteAnterior = cicloAtual > 1
+            ? await calcularPendenteAnterior(doc, String(p.school_id), cicloAtual)
+            : null
           await sheet.addRow({
             id: novaId,
             escola_id: String(p.school_id),
@@ -405,6 +635,8 @@ Deno.serve(async (req) => {
             data_resposta: agora,
             data_ultima_edicao: agora,
             editado_por_nome: autorNome,
+            ciclo: String(cicloAtual),
+            pendente_anterior: pendenteAnterior ? JSON.stringify(pendenteAnterior) : '',
           })
 
           await historicoSheet.addRow({
@@ -414,7 +646,7 @@ Deno.serve(async (req) => {
             escola_nome: escola?.name || '',
             acao: 'criacao',
             dados_antes: '',
-            dados_depois: JSON.stringify(novosValores),
+            dados_depois: JSON.stringify(dadosHistorico),
             autor_id: user.id,
             autor_nome: autorNome,
             data_hora: agora,
@@ -429,9 +661,10 @@ Deno.serve(async (req) => {
         if (!p.school_id) throw new Error('Usuário não está vinculado a uma escola.')
         if (!body.termo_texto) throw new Error('Texto do termo de conferência não informado.')
 
+        const { atual: cicloAtual } = await getCiclos(doc)
         const sheet = await getOrCreateSheet(doc, RESPOSTAS_SHEET, RESPOSTAS_COLUMNS)
         const rows = await sheet.getRows()
-        const row = rows.find((r: any) => r.get('escola_id') === String(p.school_id))
+        const row = rows.find((r: any) => r.get('escola_id') === String(p.school_id) && cicloDe(r.get('ciclo')) === cicloAtual)
         if (!row) throw new Error('Preencha e salve as quantidades antes de confirmar.')
         if (row.get('confirmado') === 'TRUE') throw new Error('Esta resposta já foi confirmada.')
 
@@ -450,7 +683,7 @@ Deno.serve(async (req) => {
           escola_nome: row.get('escola_nome') ?? '',
           acao: 'confirmacao',
           dados_antes: '',
-          dados_depois: JSON.stringify({ confirmado: 'TRUE' }),
+          dados_depois: JSON.stringify({ confirmado: 'TRUE', ciclo: String(cicloAtual) }),
           autor_id: user.id,
           autor_nome: autorNome,
           data_hora: agora,
@@ -520,17 +753,24 @@ Deno.serve(async (req) => {
         const motivo = atendimento ? String(body.motivo ?? '').trim() : ''
         if (atendimento === 'NAO_ATENDIDA' && !motivo) throw new Error('Informe o motivo do não atendimento.')
 
-        const { porLote, ultimoLote } = await getCapacidades(doc)
+        const { porLote, ultimoLote, cicloDoLote } = await getCapacidades(doc)
         if (lote > ultimoLote) throw new Error(`O Lote ${lote} ainda não foi aberto — cadastre a capacidade dele.`)
 
         const respostasSheet = await getOrCreateSheet(doc, RESPOSTAS_SHEET, RESPOSTAS_COLUMNS)
         const resposta = (await respostasSheet.getRows()).find((r: any) => r.get('id') === String(body.id))
         if (!resposta) throw new Error('Resposta não encontrada.')
+        // Cada lote atende as respostas do ciclo em que foi aberto.
+        if (cicloDe(resposta.get('ciclo')) !== cicloDoLote(lote)) {
+          throw new Error(`O Lote ${lote} pertence ao Ciclo ${cicloDoLote(lote)}; esta resposta é do Ciclo ${cicloDe(resposta.get('ciclo'))}.`)
+        }
 
         const { sheet, rows } = await getAtendimentos(doc)
         const daEscola = (r: any) => r.get('resposta_id') === String(body.id)
         const doLote = (r: any) => loteDe(r.get('lote')) === lote
         const existente = rows.find((r: any) => daEscola(r) && doLote(r))
+        if (existente?.get('recebimento_data')) {
+          throw new Error('A escola já confirmou o recebimento deste atendimento — desfaça a confirmação antes de alterar.')
+        }
 
         const quantidades: Record<string, string> = {}
         for (const campo of CAMPOS_QTD) {

@@ -25,6 +25,7 @@ function formatDateTime(d?: string | null): string {
 export function FunapReminderModal({ currentPage, onNavigate }: { currentPage: string; onNavigate: (page: string) => void }) {
   const [visible, setVisible] = useState(false);
   const [janela, setJanela] = useState<Janela | null>(null);
+  const [ciclo, setCiclo] = useState(1);
 
   useEffect(() => {
     if (currentPage === REFORMA_FUNAP_PAGE_ID) return;
@@ -57,12 +58,17 @@ export function FunapReminderModal({ currentPage, onNavigate }: { currentPage: s
       ]);
       if (!janelaData?.status?.aberta) return;
 
-      const jaRespondeu = Array.isArray(respostas) && respostas.some((r: any) => r.escola_id === profile.school_id);
+      // Só conta a resposta do ciclo vigente — num ciclo novo a escola responde de novo.
+      const cicloAtual = Number(janelaData.ciclo_atual) || 1;
+      const jaRespondeu = Array.isArray(respostas) && respostas.some(
+        (r: any) => r.escola_id === profile.school_id && (Number(r.ciclo) || 1) === cicloAtual,
+      );
       if (jaRespondeu) return;
 
       const dismissKey = `sge_funap_lembrete_dismissado_${janelaData.janela?.id}`;
       if (sessionStorage.getItem(dismissKey)) return;
 
+      setCiclo(cicloAtual);
       setJanela(janelaData.janela);
       setVisible(true);
     } catch (e) {
@@ -93,8 +99,12 @@ export function FunapReminderModal({ currentPage, onNavigate }: { currentPage: s
         </div>
         <h2 className="text-lg font-bold text-slate-800">Levantamento FUNAP pendente</h2>
         <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-          Sua escola ainda não respondeu o levantamento de reforma de carteiras e cadeiras
-          (conjuntos CJA-05 e CJA-06). Responda antes do prazo terminar.
+          {ciclo > 1
+            ? <>Começou o <strong>Ciclo {ciclo}</strong> do levantamento de reforma de carteiras e cadeiras
+              (conjuntos CJA-05 e CJA-06). Sua escola precisa responder de novo — o formulário já traz o que
+              ainda falta atender. Responda antes do prazo terminar.</>
+            : <>Sua escola ainda não respondeu o levantamento de reforma de carteiras e cadeiras
+              (conjuntos CJA-05 e CJA-06). Responda antes do prazo terminar.</>}
         </p>
         {janela?.data_fim && (
           <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-3 flex items-center gap-1.5">
