@@ -27,7 +27,6 @@ const msgErro = (e: unknown) => (e instanceof Error ? e.message : (e as { messag
 
 type Aba = 'mes' | 'evolucao' | 'escolas' | 'importacoes';
 
-const COLUNAS = 'contrato, processo, codigo_escola, escola_nome, escola_id, diretoria, ano, mes, status, preenchimento, nota, percentual_liberacao, valor_cronograma, valor_pagar, diferenca';
 
 const corNota = (n: number | null) =>
   n === null ? '#94a3b8' : (FAIXAS_NOTA.find((f) => n >= f.min) ?? FAIXAS_NOTA[4]).cor;
@@ -42,30 +41,19 @@ const fundoNota = (n: number | null) => {
   return 'bg-red-100 text-red-900';
 };
 
-async function buscarTudo(servico: Servico): Promise<LinhaFiscalizacao[]> {
-  const passo = 1000;
-  const todas: LinhaFiscalizacao[] = [];
-  for (let de = 0; ; de += passo) {
-    const { data, error } = await supabase
-      .from('sefisc_fiscalizacoes')
-      .select(COLUNAS)
-      .eq('servico', servico)
-      .order('ano').order('mes').order('codigo_escola')
-      .range(de, de + passo - 1);
-    if (error) throw error;
-    const lote = (data ?? []).map((l: any) => ({
-      ...l,
-      nota: l.nota === null ? null : Number(l.nota),
-      percentual_liberacao: l.percentual_liberacao === null ? null : Number(l.percentual_liberacao),
-      valor_cronograma: l.valor_cronograma === null ? null : Number(l.valor_cronograma),
-      valor_pagar: l.valor_pagar === null ? null : Number(l.valor_pagar),
-      diferenca: l.diferenca === null ? null : Number(l.diferenca),
-    })) as LinhaFiscalizacao[];
-    todas.push(...lote);
-    if (lote.length < passo) break;
+// Os dados ficam na planilha Google (abas SEFISC_*), lida e gravada pela
+// Edge Function sefisc-planilha.
+async function chamarPlanilha<T = Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('sefisc-planilha', { body });
+  if (error) {
+    const ctx = await (error as { context?: Response }).context?.json?.().catch(() => null);
+    throw new Error(ctx?.error ?? error.message);
   }
-  return todas;
+  if (data?.error) throw new Error(data.error);
+  return data as T;
 }
+
+const numOuNulo = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
 
 // ─────────────────────────────────────────────────────────────────────────────
 export default function Sefisc() {
@@ -77,19 +65,27 @@ export default function Sefisc() {
   const [periodoSel, setPeriodoSel] = useState<number | null>(null);
   const [showImportar, setShowImportar] = useState(false);
   const [escolaAberta, setEscolaAberta] = useState<string | null>(null);
+  const [planilhaUrl, setPlanilhaUrl] = useState<string | null>(null);
 
   const carregar = useCallback(async () => {
     setCarregando(true);
     try {
-      const [linhas, imps] = await Promise.all([
-        buscarTudo(servico),
-        supabase.from('sefisc_importacoes').select('*').eq('servico', servico).order('ano', { ascending: false }).order('mes', { ascending: false }),
-      ]);
-      if (imps.error) throw imps.error;
-      setTodas(linhas);
-      setImportacoes((imps.data ?? []) as Importacao[]);
+      const r = await chamarPlanilha<{ importacoes: Importacao[]; linhas: LinhaFiscalizacao[]; planilhaUrl: string }>({ action: 'listar', servico });
+      setTodas(r.linhas.map((l) => ({
+        ...l,
+        ano: Number(l.ano),
+        mes: Number(l.mes),
+        nota: numOuNulo(l.nota),
+        percentual_liberacao: numOuNulo(l.percentual_liberacao),
+        valor_cronograma: numOuNulo(l.valor_cronograma),
+        valor_pagar: numOuNulo(l.valor_pagar),
+        diferenca: numOuNulo(l.diferenca),
+      })));
+      const imps = r.importacoes.map((i) => ({ ...i, ano: Number(i.ano), mes: Number(i.mes), total_escolas: Number(i.total_escolas) }));
+      setImportacoes(imps);
+      setPlanilhaUrl(r.planilhaUrl);
       setPeriodoSel((atual) => {
-        const lista = (imps.data ?? []).map((i: any) => periodoKey(i.ano, i.mes));
+        const lista = imps.map((i) => periodoKey(i.ano, i.mes));
         return atual && lista.includes(atual) ? atual : lista[0] ?? null;
       });
     } catch (e) {
@@ -151,6 +147,15 @@ export default function Sefisc() {
                 <option key={i.id} value={periodoKey(i.ano, i.mes)}>{nomePeriodo(i.ano, i.mes)}</option>
               ))}
             </select>
+          )}
+          {planilhaUrl && (
+            <a
+              href={planilhaUrl} target="_blank" rel="noopener noreferrer"
+              className="flex items-center gap-2 px-3 py-2 text-emerald-700 border border-emerald-200 bg-emerald-50 rounded-lg hover:bg-emerald-100 transition-colors text-sm font-medium"
+            >
+              <ExternalLink size={16} />
+              Planilha
+            </a>
           )}
           <button
             onClick={carregar}
@@ -858,11 +863,15 @@ function FichaEscola({ codigo, todas, onFechar }: { codigo: string; todas: Linha
 function ListaImportacoes({ importacoes, onMudou }: { importacoes: Importacao[]; onMudou: () => void }) {
   const [excluindo, setExcluindo] = useState<string | null>(null);
   const excluir = async (imp: Importacao) => {
-    if (!window.confirm(`Excluir a importação de ${nomePeriodo(imp.ano, imp.mes)}? Os ${imp.total_escolas} registros desse mês serão apagados.`)) return;
+    if (!window.confirm(`Excluir a importação de ${nomePeriodo(imp.ano, imp.mes)}? O mês deixa de aparecer no painel (a linha fica marcada como excluída na planilha).`)) return;
     setExcluindo(imp.id);
-    const { error } = await supabase.from('sefisc_importacoes').delete().eq('id', imp.id);
+    try {
+      await chamarPlanilha({ action: 'excluir', id: imp.id });
+    } catch (e) {
+      setExcluindo(null);
+      return toast.error(`Erro ao excluir: ${msgErro(e)}`);
+    }
     setExcluindo(null);
-    if (error) return toast.error(`Erro ao excluir: ${error.message}`);
     toast.success('Importação excluída');
     onMudou();
   };
@@ -970,13 +979,12 @@ function ModalImportar({ servico, importacoes, onFechar, onImportado }: {
       const { data: escolas } = await supabase.from('schools').select('id, cie_code');
       const porCie = new Map((escolas ?? []).filter((e: any) => e.cie_code).map((e: any) => [normalizarCodigo(e.cie_code), e.id as string]));
       const linhas = leitura.linhas.map((l) => ({ ...l, ano, mes, escola_id: porCie.get(l.codigo_escola) ?? null }));
-      const { error } = await supabase.rpc('sefisc_importar_mes', {
-        p_servico: servico, p_ano: ano, p_mes: mes,
-        p_fonte_url: modo === 'link' ? link.trim() : null,
-        p_arquivo_nome: modo === 'arquivo' ? arquivoNome : null,
-        p_linhas: linhas,
+      await chamarPlanilha({
+        action: 'importar', servico, ano, mes,
+        fonte_url: modo === 'link' ? link.trim() : '',
+        arquivo_nome: modo === 'arquivo' ? arquivoNome : '',
+        linhas: linhas.map((l) => ({ ...l, escola_id: l.escola_id ?? '' })),
       });
-      if (error) throw error;
       toast.success(`${nomePeriodo(ano, mes)} importado: ${linhas.length} escolas`);
       onImportado(ano, mes);
     } catch (e) {
