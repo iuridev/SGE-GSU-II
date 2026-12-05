@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  calcularAlertas, lerPlanilha, maioresMelhoras, mesesSeguidosComGlosa, paraNumero, resumirMes, serieMensal,
+  calcularAlertas, consolidarAte, lerPlanilha, maioresMelhoras, mesesSeguidosComGlosa, paraNumero, resumirMes, serieMensal,
   type LinhaFiscalizacao,
 } from '../sefisc';
 
@@ -110,5 +110,39 @@ describe('cruzarContratos', () => {
     expect(por.B).toMatchObject({ contratos: 2, contratosComAlerta: 0, glosaTotal: 0 });
     expect(por.C.contratos).toBe(1);
     expect(por.D.porServico.LIMPEZA).toBeUndefined();
+  });
+});
+
+describe('consolidarAte', () => {
+  const base = [
+    linha('1', 2026, 9, 90, 100), linha('2', 2026, 9, 75, 90),
+    linha('1', 2026, 10, 92, 100), linha('2', 2026, 10, 65, 80),
+    linha('1', 2026, 11, 95, 100), linha('2', 2026, 11, 85, 100),
+    linha('1', 2026, 12, 50, 70),
+  ];
+
+  it('considera só os meses até o escolhido', () => {
+    const c = consolidarAte(base, 2026, 11)!;
+    expect(c.pontos.map((p) => p.mes)).toEqual([9, 10, 11]);
+    expect(c.inicio).toEqual({ ano: 2026, mes: 9 });
+    expect(c.fim).toEqual({ ano: 2026, mes: 11 });
+    expect(c.totalGlosa).toBe(100 + 200);
+    expect(c.totalCronograma).toBe(6000);
+    expect(c.pctGlosa).toBe(5);
+  });
+
+  it('calcula indicadores por escola e reincidência', () => {
+    const c = consolidarAte(base, 2026, 11)!;
+    const e2 = c.escolas.find((e) => e.codigo === '2')!;
+    expect(e2).toMatchObject({ meses: 3, notaMin: 65, tendencia: 10, mesesComGlosa: 2, maiorSequenciaGlosa: 2, glosaTotal: 300 });
+    expect(c.escolasReincidentes).toBe(1);
+    expect(c.escolasComGlosaNoPeriodo).toBe(1);
+    expect(c.pontos[1].alertasCriticos).toBe(1);
+    expect(c.melhorMes?.mes).toBe(11);
+    expect(c.piorMes?.mes).toBe(10);
+  });
+
+  it('retorna null sem dados', () => {
+    expect(consolidarAte(base, 2025, 1)).toBeNull();
   });
 });
