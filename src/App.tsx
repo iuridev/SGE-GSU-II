@@ -73,6 +73,7 @@ import { FormularioDuvidas } from './pages/FormularioDuvidas';
 import DuvidasEscolas from './pages/DuvidasEscolas';
 import VisitasEscolares from './pages/VisitasEscolares';
 import CronogramaSetor from './pages/CronogramaSetor';
+import Sefisc from './pages/Sefisc';
 import PatrimonioSalas from './pages/PatrimonioSalas';
 import InserviveisUre from './pages/InserviveisUre';
 import GuiaDoacaoPatrimonio from './pages/GuiaDoacaoPatrimonio';
@@ -197,6 +198,7 @@ const MENU_GROUPS: MenuGroup[] = [
       { id: 'zeladoria', label: 'Zeladoria', icon: <ShieldCheck size={20} />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'visitas-escolares', label: 'Visitas às Escolas', icon: <School size={20} className="text-teal-500" />, roles: ['regional_admin'] },
       { id: 'cronograma-setor', label: 'Cronograma SEOM/SEFISC', icon: <CalendarRange size={20} className="text-blue-500" />, roles: ['regional_admin'] },
+      { id: 'sefisc', label: 'SEFISC', icon: <ClipboardCheck size={20} className="text-blue-700" />, roles: ['regional_admin'] },
       { id: 'duvidas-escolas', label: 'Dúvidas das Escolas', icon: <HelpCircle size={20} className="text-indigo-500" />, roles: ['regional_admin'] },
     ]
   },
@@ -817,6 +819,7 @@ export default function App() {
       case 'comunicados': return <Comunicados />;
       case 'visitas-escolares': return <VisitasEscolares />;
       case 'cronograma-setor': return <CronogramaSetor />;
+      case 'sefisc': return <Sefisc />;
       case 'duvidas-escolas': return <DuvidasEscolas />;
       case 'regularizacao-imoveis': return <RegularizacaoImoveis />;
       case 'acompanhamento-obras': return <AcompanhamentoObras />;
