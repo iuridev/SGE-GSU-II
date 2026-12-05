@@ -47,6 +47,7 @@ const fmtData = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
 interface FormResposta {
   school_id: string;
   conjuntos_prontos: string;
+  conjuntos_em_reforma: string;
   maior_turno: Turno | '';
   turmas_maior_turno: string;
   observacoes: string;
@@ -149,6 +150,7 @@ export default function PlanejamentoConjuntos() {
     setForm({
       school_id: schoolId,
       conjuntos_prontos: r ? String(r.conjuntos_prontos) : '',
+      conjuntos_em_reforma: r?.conjuntos_em_reforma ? String(r.conjuntos_em_reforma) : '',
       maior_turno: r?.maior_turno || '',
       turmas_maior_turno: r ? String(r.turmas_maior_turno) : '',
       observacoes: r?.observacoes || '',
@@ -159,7 +161,9 @@ export default function PlanejamentoConjuntos() {
     if (!form) return;
     const prontos = Number(form.conjuntos_prontos);
     const turmas = Number(form.turmas_maior_turno);
+    const emReforma = form.conjuntos_em_reforma === '' ? 0 : Number(form.conjuntos_em_reforma);
     if (form.conjuntos_prontos === '' || !Number.isInteger(prontos) || prontos < 0) return void toast.error('Informe a quantidade de conjuntos prontos para uso (número inteiro).');
+    if (!Number.isInteger(emReforma) || emReforma < 0) return void toast.error('Quantidade separada para reforma inválida (número inteiro).');
     if (!form.maior_turno) return void toast.error('Selecione o maior turno da escola.');
     if (form.turmas_maior_turno === '' || !Number.isInteger(turmas) || turmas < 0) return void toast.error('Informe a quantidade de turmas do maior turno (número inteiro).');
     setSalvando('form');
@@ -167,6 +171,7 @@ export default function PlanejamentoConjuntos() {
       ano,
       school_id: form.school_id,
       conjuntos_prontos: prontos,
+      conjuntos_em_reforma: emReforma,
       maior_turno: form.maior_turno,
       turmas_maior_turno: turmas,
       observacoes: form.observacoes.trim() || null,
@@ -275,10 +280,10 @@ export default function PlanejamentoConjuntos() {
   };
 
   const exportarCsv = () => {
-    const cab = ['Escola', 'Situação', 'Conjuntos prontos', 'Maior turno', 'Turmas', 'Necessidade', 'Saldo inicial', 'Enviados', 'Recebidos', 'Saldo projetado', 'Atualizado em', 'Observações'];
+    const cab = ['Escola', 'Situação', 'Conjuntos prontos', 'Em reforma (não conta)', 'Maior turno', 'Turmas', 'Necessidade', 'Saldo inicial', 'Enviados', 'Recebidos', 'Saldo projetado', 'Atualizado em', 'Observações'];
     const linhas = saldosFiltrados.map(s => [
       s.escola.name, SITUACAO_INFO[s.situacao].label,
-      s.resposta ? s.prontos : '', s.resposta ? TURNO_LABEL[s.resposta.maior_turno] : '', s.resposta?.turmas_maior_turno ?? '',
+      s.resposta ? s.prontos : '', s.resposta ? s.resposta.conjuntos_em_reforma || 0 : '', s.resposta ? TURNO_LABEL[s.resposta.maior_turno] : '', s.resposta?.turmas_maior_turno ?? '',
       s.resposta ? s.necessidade : '', s.resposta ? s.saldo : '', s.enviados, s.recebidos,
       s.resposta ? s.saldoProjetado : '', s.resposta ? fmtData(s.resposta.updated_at) : '', s.resposta?.observacoes || '',
     ]);
@@ -364,7 +369,16 @@ export default function PlanejamentoConjuntos() {
           <label className="block">
             <span className="text-xs font-bold text-slate-600">Conjuntos prontos para uso</span>
             <input type="number" min={0} step={1} className={`${inputCls} mt-1`} value={form.conjuntos_prontos} onChange={e => setForm({ ...form, conjuntos_prontos: e.target.value })} placeholder="Ex.: 420" />
-            <span className="text-[11px] text-slate-400">Conte só os conjuntos completos (cadeira + carteira) em condição de uso.</span>
+            <span className="text-[11px] text-slate-400">Conte só os conjuntos completos (cadeira + carteira) em condição de uso hoje.</span>
+          </label>
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-xs flex gap-2">
+            <AlertTriangle size={16} className="shrink-0" />
+            <span><b>Não conte os conjuntos separados para reforma</b> (ex.: FUNAP): não há garantia de que voltem a tempo do início do ano letivo. Informe-os no campo abaixo.</span>
+          </div>
+          <label className="block">
+            <span className="text-xs font-bold text-slate-600">Conjuntos separados para reforma (opcional)</span>
+            <input type="number" min={0} step={1} className={`${inputCls} mt-1`} value={form.conjuntos_em_reforma} onChange={e => setForm({ ...form, conjuntos_em_reforma: e.target.value })} placeholder="Ex.: 30" />
+            <span className="text-[11px] text-slate-400">Apenas informativo para a URE — não entra no cálculo de sobra/falta.</span>
           </label>
           <div>
             <span className="text-xs font-bold text-slate-600">Maior turno da escola</span>
@@ -384,7 +398,7 @@ export default function PlanejamentoConjuntos() {
           </label>
           <label className="block">
             <span className="text-xs font-bold text-slate-600">Observações (opcional)</span>
-            <textarea rows={2} className={`${inputCls} mt-1`} value={form.observacoes} onChange={e => setForm({ ...form, observacoes: e.target.value })} placeholder="Ex.: 30 conjuntos aguardando reparo" />
+            <textarea rows={2} className={`${inputCls} mt-1`} value={form.observacoes} onChange={e => setForm({ ...form, observacoes: e.target.value })} placeholder="Ex.: sala nova prevista para o 2º semestre" />
           </label>
           {form.conjuntos_prontos !== '' && form.turmas_maior_turno !== '' && (() => {
             const nec = necessidadeConjuntos(Number(form.turmas_maior_turno));
@@ -442,7 +456,7 @@ export default function PlanejamentoConjuntos() {
               ) : (
                 <>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    <Kpi titulo="Prontos para uso" valor={fmt(meu.prontos)} cor="text-slate-800" />
+                    <Kpi titulo="Prontos para uso" valor={fmt(meu.prontos)} sub={meu.resposta.conjuntos_em_reforma ? `+${fmt(meu.resposta.conjuntos_em_reforma)} em reforma (não contam)` : undefined} cor="text-slate-800" />
                     <Kpi titulo="Maior turno" valor={String(meu.resposta.turmas_maior_turno)} sub={`turmas · ${TURNO_LABEL[meu.resposta.maior_turno]}`} cor="text-slate-800" />
                     <Kpi titulo="Necessidade" valor={fmt(meu.necessidade)} sub={`${CONJUNTOS_POR_TURMA} por turma`} cor="text-slate-800" />
                     <Kpi titulo="Saldo" valor={fmtSaldo(meu.saldoProjetado)} sub={meu.enviados || meu.recebidos ? 'após remanejamentos' : undefined}
@@ -475,7 +489,7 @@ export default function PlanejamentoConjuntos() {
 
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <Kpi titulo="Responderam" valor={`${resumo.responderam}/${resumo.totalEscolas}`} sub={`${resumo.totalEscolas - resumo.responderam} sem resposta`} cor="text-slate-800" />
-        <Kpi titulo="Conjuntos prontos" valor={fmt(resumo.prontos)} sub={`necessidade: ${fmt(resumo.necessidade)}`} cor="text-slate-800" />
+        <Kpi titulo="Conjuntos prontos" valor={fmt(resumo.prontos)} sub={`necessidade: ${fmt(resumo.necessidade)}${resumo.emReforma ? ` · ${fmt(resumo.emReforma)} em reforma (fora do saldo)` : ''}`} cor="text-slate-800" />
         <Kpi titulo="Déficit" valor={fmt(resumo.deficitTotal)} sub={`${resumo.escolasDeficit} escolas`} cor="text-red-600" />
         <Kpi titulo="Sobra" valor={fmt(resumo.sobraTotal)} sub={`${resumo.escolasSobra} escolas`} cor="text-emerald-600" />
         <Kpi titulo="Saldo da rede" valor={fmtSaldo(resumo.saldoRede)} sub="sobra − déficit" cor={resumo.saldoRede < 0 ? 'text-red-600' : 'text-emerald-600'} />
@@ -533,7 +547,10 @@ export default function PlanejamentoConjuntos() {
                       {s.escola.latitude == null && <div className="text-[11px] text-amber-600">sem coordenadas — fica por último nas sugestões</div>}
                     </td>
                     <td className="p-3 text-slate-600 whitespace-nowrap">{s.resposta ? <>{s.resposta.turmas_maior_turno} turmas · {TURNO_LABEL[s.resposta.maior_turno]}</> : '—'}</td>
-                    <td className="p-3 text-right font-semibold text-slate-700">{s.resposta ? fmt(s.prontos) : '—'}</td>
+                    <td className="p-3 text-right font-semibold text-slate-700">
+                      {s.resposta ? fmt(s.prontos) : '—'}
+                      {!!s.resposta?.conjuntos_em_reforma && <div className="text-[11px] font-normal text-amber-600 whitespace-nowrap" title="Separados para reforma — não entram no saldo">+{fmt(s.resposta.conjuntos_em_reforma)} em reforma</div>}
+                    </td>
                     <td className="p-3 text-right text-slate-600">{s.resposta ? fmt(s.necessidade) : '—'}</td>
                     <td className="p-3 text-right text-slate-600">{s.resposta ? fmtSaldo(s.saldo) : '—'}</td>
                     <td className="p-3 text-right text-xs whitespace-nowrap">

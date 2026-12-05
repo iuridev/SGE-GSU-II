@@ -36,7 +36,10 @@ export interface RespostaConjuntos {
   id: string;
   ano: number;
   school_id: string;
+  /** Prontos para uso — NÃO inclui os separados para reforma. */
   conjuntos_prontos: number;
+  /** Separados para reforma: só informativo, não entra no saldo. */
+  conjuntos_em_reforma: number;
   maior_turno: Turno;
   turmas_maior_turno: number;
   observacoes: string | null;
@@ -143,6 +146,8 @@ export interface ResumoRede {
   totalEscolas: number;
   responderam: number;
   prontos: number;
+  /** Separados para reforma (fora do saldo). */
+  emReforma: number;
   necessidade: number;
   deficitTotal: number;
   sobraTotal: number;
@@ -162,6 +167,7 @@ export function resumoRede(saldos: SaldoEscola[]): ResumoRede {
     totalEscolas: saldos.length,
     responderam: resp.length,
     prontos: resp.reduce((t, s) => t + s.prontos, 0),
+    emReforma: resp.reduce((t, s) => t + (s.resposta?.conjuntos_em_reforma || 0), 0),
     necessidade: resp.reduce((t, s) => t + s.necessidade, 0),
     deficitTotal,
     sobraTotal,
