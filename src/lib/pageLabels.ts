@@ -28,6 +28,7 @@ export const PAGE_LABELS: Record<string, string> = {
   'sefisc': 'SEFISC',
   'atendimento-patrimonio': 'Atendimento Patrimônio',
   'reforma-funap': 'Reforma FUNAP (Carteiras/Cadeiras)',
+  'planejamento-conjuntos': 'Planejamento de Conjuntos (Cadeira + Carteira)',
   'educacao-patrimonial': 'Educação Patrimonial',
   'patrimonio': 'Processos Patrimônio',
   'aquisicao': 'Aquisição de Itens',

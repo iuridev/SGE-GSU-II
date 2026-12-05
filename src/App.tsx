@@ -13,7 +13,7 @@ import {
   School, Map, ShieldAlert, ChevronLeft, Flame, ChevronDown,
   Bell, MessageSquare, CheckCircle, ClipboardList,
   Wrench, Search, CalendarCheck, BarChart2, Megaphone, DoorOpen, ClipboardCheck, Target,
-  CalendarDays, FileSignature, Bot, HelpCircle, Stamp, Phone, Landmark, Award, UserCheck, CalendarRange, Recycle
+  CalendarDays, FileSignature, Bot, HelpCircle, Stamp, Phone, Landmark, Award, UserCheck, CalendarRange, Recycle, Armchair
 } from 'lucide-react';
 import { AgendaUnificadaModal } from './components/AgendaUnificadaModal';
 import { AlertaEscolaModal } from './components/AlertaEscolaModal';
@@ -89,6 +89,7 @@ import AssistenteValidacao from './pages/AssistenteValidacao';
 import AssistenteFAQ from './pages/AssistenteFAQ';
 import RegularizacaoImoveis from './pages/RegularizacaoImoveis';
 import SelosExcelencia from './pages/SelosExcelencia';
+import PlanejamentoConjuntos from './pages/PlanejamentoConjuntos';
 import GestaoSupervisores from './pages/GestaoSupervisores';
 import { SelosTopo } from './components/SelosTopo';
 import AssistenteFlutuante from './components/AssistenteFlutuante';
@@ -208,6 +209,7 @@ const MENU_GROUPS: MenuGroup[] = [
       { id: 'guia-doacao-patrimonio', label: 'Guia de Doação de Material Permanente', icon: <Stamp size={20} className="text-amber-600" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'guia-doacao-inservivel', label: 'Guia de Doação de Inservível à APM', icon: <Recycle size={20} className="text-orange-600" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'atendimento-patrimonio', label: 'Atendimento Patrimônio', icon: <MessageSquare size={20} className="text-teal-500" />, roles: ['regional_admin', 'school_manager', 'supervisor'] },
+      { id: 'planejamento-conjuntos', label: 'Planejamento de Conjuntos (Cadeira + Carteira)', icon: <Armchair size={20} className="text-blue-600" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'reforma-funap', label: 'Reforma FUNAP (Carteiras/Cadeiras)', icon: <Wrench size={20} className="text-green-600" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'educacao-patrimonial', label: 'Educação Patrimonial', icon: <ShieldAlert size={20} className="text-orange-500" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'patrimonio', label: 'Processos Patrimônio', icon: <Package size={20} className="text-blue-500" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
@@ -829,6 +831,7 @@ export default function App() {
       case 'guia-doacao-inservivel': return <GuiaDoacaoInservivel />;
       case 'atendimento-patrimonio': return <AtendimentoPatrimonio onNavigate={setCurrentPage} />;
       case 'reforma-funap': return <ReformaFunap />;
+      case 'planejamento-conjuntos': return <PlanejamentoConjuntos />;
       case 'metricas-acesso': return <MetricasAcesso />;
       case 'plano-acao': return <PlanoAcao />;
       case 'assinaturas': return <Assinaturas />;
