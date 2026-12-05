@@ -22,6 +22,7 @@ const SHEET_ID = Deno.env.get('SEFISC_SHEET_ID') || Deno.env.get('FISCALIZACAO_T
 const API = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}`
 const PERFIS_LEITURA = ['regional_admin', 'manage_admin', 'admin', 'chefe_departamento']
 const PERFIS_ESCRITA = ['regional_admin', 'manage_admin', 'admin']
+const SERVICOS = ['LIMPEZA', 'MERENDA']
 
 const ABA_IMPORTACOES = 'SEFISC_Importacoes'
 const COLS_IMPORTACOES = [
@@ -138,6 +139,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}))
     const action = String(body.action ?? '')
     const servico = String(body.servico ?? 'LIMPEZA')
+    if (!SERVICOS.includes(servico)) return json({ error: 'Contrato inválido.' }, 400)
     if (action !== 'listar' && !PERFIS_ESCRITA.includes(role)) return json({ error: 'Perfil somente leitura.' }, 403)
 
     await garantirAbas()

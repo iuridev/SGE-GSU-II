@@ -1,9 +1,9 @@
 // SEFISC — painel da chefia do Setor de Fiscalização. Todo mês importa o
-// relatório de fiscalização do contrato de limpeza (link do Drive ou .xlsx)
+// relatório de fiscalização de cada contrato (limpeza, merenda…) por link do Drive ou .xlsx
 // e mostra: o que exige atenção no mês, a evolução da rede e de cada escola,
 // e gera o relatório mensal em PDF para a chefia.
 // Regras de leitura/métricas/alertas ficam em src/lib/sefisc.ts.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
 import {
@@ -17,7 +17,7 @@ import {
 import { supabase } from '../lib/supabase';
 import {
   FAIXAS_LIBERACAO, FAIXAS_NOTA, LIMIARES, MESES, SERVICOS, brl, calcularAlertas, historicoEscola, lerPlanilha,
-  maioresMelhoras, mesesSeguidosComGlosa, nomePeriodo, normalizarCodigo, num, periodoAnterior, periodoKey, resumirMes,
+  maioresMelhoras, rotuloServico, mesesSeguidosComGlosa, nomePeriodo, normalizarCodigo, num, periodoAnterior, periodoKey, resumirMes,
   serieMensal, textoResumoExecutivo,
   type Alerta, type Importacao, type LinhaFiscalizacao, type ResultadoLeitura, type Servico,
 } from '../lib/sefisc';
@@ -57,7 +57,8 @@ const numOuNulo = (v: unknown) => (v === null || v === undefined || v === '' ? n
 
 // ─────────────────────────────────────────────────────────────────────────────
 export default function Sefisc() {
-  const [servico] = useState<Servico>('LIMPEZA');
+  const [servico, setServico] = useState<Servico>(() => (localStorage.getItem('sefisc_servico') as Servico) || 'LIMPEZA');
+  useEffect(() => { localStorage.setItem('sefisc_servico', servico); }, [servico]);
   const [todas, setTodas] = useState<LinhaFiscalizacao[]>([]);
   const [importacoes, setImportacoes] = useState<Importacao[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -67,10 +68,13 @@ export default function Sefisc() {
   const [escolaAberta, setEscolaAberta] = useState<string | null>(null);
   const [planilhaUrl, setPlanilhaUrl] = useState<string | null>(null);
 
+  const ultimaConsulta = useRef(0);
   const carregar = useCallback(async () => {
+    const consulta = ++ultimaConsulta.current;
     setCarregando(true);
     try {
       const r = await chamarPlanilha<{ importacoes: Importacao[]; linhas: LinhaFiscalizacao[]; planilhaUrl: string }>({ action: 'listar', servico });
+      if (consulta !== ultimaConsulta.current) return;
       setTodas(r.linhas.map((l) => ({
         ...l,
         ano: Number(l.ano),
@@ -112,7 +116,7 @@ export default function Sefisc() {
     if (!periodoSel) return;
     try {
       gerarRelatorioSefiscPdf({
-        ano, mes, linhas: doMes, todas, resumo, resumoAnterior: resumoAnt, alertas,
+        servico, ano, mes, linhas: doMes, todas, resumo, resumoAnterior: resumoAnt, alertas,
         serie: serie.filter((p) => periodoKey(p.ano, p.mes) <= periodoSel),
       });
     } catch (e) {
@@ -132,8 +136,21 @@ export default function Sefisc() {
             SEFISC — Fiscalização de Contratos
           </h1>
           <p className="text-slate-500 text-sm mt-1">
-            Acompanhamento mensal dos relatórios de fiscalização · contrato de <strong className="text-slate-700">{servicoLabel}</strong>
+            Acompanhamento mensal dos relatórios de fiscalização dos contratos
           </p>
+          <div className="flex gap-1 mt-3 bg-slate-100 p-1 rounded-xl w-fit" role="tablist" aria-label="Contrato">
+            {SERVICOS.map((s) => (
+              <button
+                key={s.key}
+                role="tab"
+                aria-selected={servico === s.key}
+                onClick={() => { if (s.key !== servico) { setServico(s.key); setPeriodoSel(null); setTodas([]); setImportacoes([]); } }}
+                className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all ${servico === s.key ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex gap-2 flex-wrap items-center">
           {importacoes.length > 0 && (
@@ -188,7 +205,7 @@ export default function Sefisc() {
           <Loader2 className="animate-spin mr-2" /> Carregando relatórios…
         </div>
       ) : importacoes.length === 0 ? (
-        <EstadoVazio onImportar={() => setShowImportar(true)} />
+        <EstadoVazio servicoLabel={servicoLabel} onImportar={() => setShowImportar(true)} />
       ) : (
         <>
           {/* Abas */}
@@ -217,13 +234,13 @@ export default function Sefisc() {
 
           {aba === 'mes' && (
             <VisaoMes
-              ano={ano} mes={mes} todas={todas} resumo={resumo} resumoAnt={resumoAnt}
+              servico={servico} ano={ano} mes={mes} todas={todas} resumo={resumo} resumoAnt={resumoAnt}
               alertas={alertas} onAbrirEscola={setEscolaAberta}
             />
           )}
           {aba === 'evolucao' && <Evolucao todas={todas} serie={serie} onAbrirEscola={setEscolaAberta} />}
           {aba === 'escolas' && (
-            <ListaEscolas ano={ano} mes={mes} doMes={doMes} doMesAnterior={doMesAnterior} alertas={alertas} todas={todas} onAbrirEscola={setEscolaAberta} />
+            <ListaEscolas servico={servico} ano={ano} mes={mes} doMes={doMes} doMesAnterior={doMesAnterior} alertas={alertas} todas={todas} onAbrirEscola={setEscolaAberta} />
           )}
           {aba === 'importacoes' && <ListaImportacoes importacoes={importacoes} onMudou={carregar} />}
         </>
@@ -248,13 +265,13 @@ export default function Sefisc() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-function EstadoVazio({ onImportar }: { onImportar: () => void }) {
+function EstadoVazio({ servicoLabel, onImportar }: { servicoLabel: string; onImportar: () => void }) {
   return (
     <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center">
       <FileSpreadsheet size={44} className="mx-auto text-blue-600 opacity-60" />
       <h2 className="mt-3 text-lg font-bold text-slate-800">Nenhum relatório importado ainda</h2>
       <p className="mt-1 text-sm text-slate-500 max-w-lg mx-auto">
-        Importe o relatório mensal de fiscalização da limpeza (link do Google Drive ou arquivo .xlsx).
+        Importe o relatório mensal de fiscalização do contrato de {servicoLabel.toLowerCase()} (link do Google Drive ou arquivo .xlsx).
         A cada mês importado o painel passa a mostrar a evolução das escolas e da rede.
       </p>
       <button onClick={onImportar} className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 bg-blue-700 text-white rounded-lg hover:bg-blue-800 text-sm font-semibold">
@@ -319,14 +336,14 @@ function Variacao({ v }: { v: number | null }) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-function VisaoMes({ ano, mes, todas, resumo, resumoAnt, alertas, onAbrirEscola }: {
-  ano: number; mes: number; todas: LinhaFiscalizacao[];
+function VisaoMes({ servico, ano, mes, todas, resumo, resumoAnt, alertas, onAbrirEscola }: {
+  servico: Servico; ano: number; mes: number; todas: LinhaFiscalizacao[];
   resumo: ReturnType<typeof resumirMes>; resumoAnt: ReturnType<typeof resumirMes> | null;
   alertas: Alerta[]; onAbrirEscola: (c: string) => void;
 }) {
   const [filtroSev, setFiltroSev] = useState<'todos' | 'critico' | 'atencao'>('todos');
   const criticos = alertas.filter((a) => a.severidade === 'critico').length;
-  const texto = textoResumoExecutivo(ano, mes, resumo, resumoAnt, alertas);
+  const texto = textoResumoExecutivo(servico, ano, mes, resumo, resumoAnt, alertas);
   const melhoras = maioresMelhoras(todas, ano, mes, 5);
   const visiveis = alertas.filter((a) => filtroSev === 'todos' || a.severidade === filtroSev);
   const d = (a: number | null, b: number | null | undefined) => (a === null || b === null || b === undefined ? null : a - b);
@@ -655,8 +672,8 @@ function MiniTendencia({ valores }: { valores: (number | null)[] }) {
 
 type OrdemEscolas = 'nome' | 'nota' | 'glosa' | 'variacao';
 
-function ListaEscolas({ ano, mes, doMes, doMesAnterior, alertas, todas, onAbrirEscola }: {
-  ano: number; mes: number; doMes: LinhaFiscalizacao[]; doMesAnterior: LinhaFiscalizacao[]; alertas: Alerta[];
+function ListaEscolas({ servico, ano, mes, doMes, doMesAnterior, alertas, todas, onAbrirEscola }: {
+  servico: Servico; ano: number; mes: number; doMes: LinhaFiscalizacao[]; doMesAnterior: LinhaFiscalizacao[]; alertas: Alerta[];
   todas: LinhaFiscalizacao[]; onAbrirEscola: (c: string) => void;
 }) {
   const [busca, setBusca] = useState('');
@@ -700,7 +717,7 @@ function ListaEscolas({ ano, mes, doMes, doMesAnterior, alertas, todas, onAbrirE
     })));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Escolas');
-    XLSX.writeFile(wb, `SEFISC_Limpeza_${ano}-${String(mes).padStart(2, '0')}.xlsx`);
+    XLSX.writeFile(wb, `SEFISC_${rotuloServico(servico)}_${ano}-${String(mes).padStart(2, '0')}.xlsx`);
   };
 
   const th = (k: OrdemEscolas, rot: string, cls = '') => (
@@ -1001,7 +1018,7 @@ function ModalImportar({ servico, importacoes, onFechar, onImportado }: {
     <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={onFechar}>
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2"><Upload size={18} className="text-blue-700" /> Importar relatório mensal — Limpeza</h2>
+          <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2"><Upload size={18} className="text-blue-700" /> Importar relatório mensal — {rotuloServico(servico)}</h2>
           <button onClick={onFechar} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Fechar"><X size={18} /></button>
         </div>
         <div className="p-6 space-y-5">
