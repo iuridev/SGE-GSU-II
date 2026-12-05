@@ -7,8 +7,8 @@ import {
 const escola = (id: string, latitude: number | null, longitude: number | null): EscolaBase =>
   ({ id, name: `Escola ${id}`, latitude, longitude });
 
-const resp = (school_id: string, prontos: number, turmas: number): RespostaConjuntos => ({
-  id: `r-${school_id}`, ano: 2027, school_id, conjuntos_prontos: prontos,
+const resp = (school_id: string, prontos: number, turmas: number, emReforma = 0): RespostaConjuntos => ({
+  id: `r-${school_id}`, ano: 2027, school_id, conjuntos_prontos: prontos, conjuntos_em_reforma: emReforma,
   maior_turno: 'MANHA', turmas_maior_turno: turmas, observacoes: null, updated_at: '',
 });
 
@@ -23,6 +23,17 @@ describe('planejamentoConjuntos', () => {
     expect(s.necessidade).toBe(390);
     expect(s.saldo).toBe(10);
     expect(s.situacao).toBe('SOBRA');
+  });
+
+  it('conjuntos em reforma não entram no saldo nem nas sugestões', () => {
+    const saldos = calcularSaldos(
+      [escola('a', 0, 0), escola('b', 0, 0.01)],
+      [resp('a', 390, 10, 80), resp('b', 350, 10)],
+      [],
+    );
+    expect(saldos[0].saldo).toBe(0);
+    expect(sugerirRemanejamentos(saldos)).toEqual([]);
+    expect(resumoRede(saldos).emReforma).toBe(80);
   });
 
   it('marca escola sem resposta e não a usa nas sugestões', () => {
