@@ -26,7 +26,9 @@ export function PowerOutageModal({ isOpen, onClose, schoolName, schoolId, userNa
   const [formData, setFormData] = useState({
     q1_disjuntor: '',
     q2_vizinhanca: '',
-    q3_descricao: ''
+    q3_abrangencia: '',
+    q3_descricao: '',
+    obs: ''
   });
 
   const [contato, setContato] = useState<ContatoSolicitante>(CONTATO_VAZIO);
@@ -85,8 +87,12 @@ export function PowerOutageModal({ isOpen, onClose, schoolName, schoolId, userNa
     
 2 - Verificou a Vizinhança? O problema foi resolvido? ${formData.q2_vizinhanca}
 
-3 - Descrição da Situação:
-${formData.q3_descricao}`.trim();
+3 - A falta de energia é apenas no prédio ou na região? ${formData.q3_abrangencia}
+
+4 - Descrição da Situação:
+${formData.q3_descricao}
+
+Observações: ${formData.obs.trim() || '—'}`.trim();
   };
 
   const handleSendNotification = async () => {
@@ -95,7 +101,7 @@ ${formData.q3_descricao}`.trim();
       return;
     }
 
-    if (!formData.q1_disjuntor || !formData.q2_vizinhanca || !formData.q3_descricao.trim()) {
+    if (!formData.q1_disjuntor || !formData.q2_vizinhanca || !formData.q3_abrangencia || !formData.q3_descricao.trim()) {
       alert("Por favor, responda todas as perguntas do checklist antes de enviar.");
       return;
     }
@@ -139,7 +145,7 @@ ${formData.q3_descricao}`.trim();
       setTimeout(() => {
         onClose();
         setSent(false);
-        setFormData({ q1_disjuntor: '', q2_vizinhanca: '', q3_descricao: '' });
+        setFormData({ q1_disjuntor: '', q2_vizinhanca: '', q3_abrangencia: '', q3_descricao: '', obs: '' });
         setContato(CONTATO_VAZIO);
       }, 3000);
     } catch (error: any) {
@@ -226,13 +232,35 @@ ${formData.q3_descricao}`.trim();
                     value={formData.q2_vizinhanca}
                     onChange={(v: string) => setFormData({...formData, q2_vizinhanca: v})}
                   />
+                  <QuestionCard
+                    number="3"
+                    title="Abrangência da Falta"
+                    desc="A falta de energia é apenas no prédio da escola ou atinge a região (rua/bairro)?"
+                    options={[
+                      { value: 'APENAS NO PRÉDIO', label: 'APENAS NO PRÉDIO', active: 'bg-blue-600 border-blue-600 text-white' },
+                      { value: 'NA REGIÃO', label: 'NA REGIÃO', active: 'bg-amber-500 border-amber-500 text-white' },
+                    ]}
+                    value={formData.q3_abrangencia}
+                    onChange={(v: string) => setFormData({...formData, q3_abrangencia: v})}
+                  />
                   <div className="space-y-2">
-                    <label className="text-[10px] font-black text-slate-500 uppercase ml-1">3 - Descrição da Situação:</label>
+                    <label className="text-[10px] font-black text-slate-500 uppercase ml-1">4 - Descrição da Situação:</label>
                     <textarea 
                       className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl focus:border-amber-500 focus:bg-white outline-none transition-all text-sm font-medium min-h-[120px]"
                       placeholder="Descreva detalhes do ocorrido..."
                       value={formData.q3_descricao}
                       onChange={(e) => setFormData({...formData, q3_descricao: e.target.value})}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-slate-500 uppercase ml-1">Observações (opcional)</label>
+                    <textarea
+                      rows={3}
+                      maxLength={1000}
+                      className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl focus:border-amber-500 focus:bg-white outline-none transition-all text-sm font-medium resize-y"
+                      placeholder="Algo mais que a Regional precise saber?"
+                      value={formData.obs}
+                      onChange={(e) => setFormData({...formData, obs: e.target.value})}
                     />
                   </div>
                 </div>
@@ -255,7 +283,14 @@ ${formData.q3_descricao}`.trim();
   );
 }
 
-function QuestionCard({ number, title, desc, value, onChange }: { number: string, title: string, desc: string, value: string, onChange: (v: string) => void }) {
+type OpcaoResposta = { value: string; label: string; active: string };
+
+const OPCOES_SIM_NAO: OpcaoResposta[] = [
+  { value: 'SIM', label: 'SIM', active: 'bg-blue-600 border-blue-600 text-white' },
+  { value: 'NÃO', label: 'NÃO', active: 'bg-red-500 border-red-500 text-white' },
+];
+
+function QuestionCard({ number, title, desc, value, onChange, options = OPCOES_SIM_NAO }: { number: string, title: string, desc: string, value: string, onChange: (v: string) => void, options?: OpcaoResposta[] }) {
   return (
     <div className="p-5 bg-slate-50 rounded-2xl border border-slate-100 space-y-3">
       <div className="flex items-start gap-3">
@@ -265,9 +300,10 @@ function QuestionCard({ number, title, desc, value, onChange }: { number: string
           <p className="text-xs text-slate-500 font-medium leading-relaxed">{desc}</p>
         </div>
       </div>
-      <div className="flex gap-2 pl-9">
-        <button onClick={() => onChange('SIM')} className={`px-6 py-2 rounded-xl text-[10px] font-black border-2 transition-all ${value === 'SIM' ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-400'}`}>SIM</button>
-        <button onClick={() => onChange('NÃO')} className={`px-6 py-2 rounded-xl text-[10px] font-black border-2 transition-all ${value === 'NÃO' ? 'bg-red-500 border-red-500 text-white' : 'bg-white border-slate-200 text-slate-400'}`}>NÃO</button>
+      <div className="flex flex-wrap gap-2 pl-9">
+        {options.map(o => (
+          <button key={o.value} type="button" onClick={() => onChange(o.value)} className={`px-6 py-2 rounded-xl text-[10px] font-black border-2 transition-all ${value === o.value ? o.active : 'bg-white border-slate-200 text-slate-400'}`}>{o.label}</button>
+        ))}
       </div>
     </div>
   );
