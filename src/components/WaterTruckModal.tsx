@@ -30,7 +30,10 @@ export function WaterTruckModal({ isOpen, onClose, schoolName, schoolId, userNam
     q4_distancia: '',
     q5_altura: '',
     q6_capacidade: '',
-    q7_funcionario: ''
+    q7_agua_rua: '',
+    q8_bomba: '',
+    q9_funcionario: '',
+    obs: ''
   });
 
   const [contato, setContato] = useState<ContatoSolicitante>(CONTATO_VAZIO);
@@ -75,7 +78,10 @@ export function WaterTruckModal({ isOpen, onClose, schoolName, schoolId, userNam
 4 - Qual a distância entre o caminhão e o reservatório? ${formData.q4_distancia} metros
 5 - Qual a altura do reservatório? ${formData.q5_altura} metros
 6 - Qual a capacidade do reservatório? ${formData.q6_capacidade} litros
-7 - Qual o nome do funcionário para auxiliar? ${formData.q7_funcionario}
+7 - Está chegando água da rua (rede da Sabesp)? ${formData.q7_agua_rua}
+8 - Já verificou se não é problema na bomba? ${formData.q8_bomba}
+9 - Qual o nome do funcionário para auxiliar? ${formData.q9_funcionario}
+Observações: ${formData.obs.trim() || '—'}
     `.trim();
   };
 
@@ -141,7 +147,8 @@ ${contatoParaTexto(contato)}`,
         setSent(false);
         setFormData({
             q1_registro: '', q2_reservatorio: '', q3_engate: '',
-            q4_distancia: '', q5_altura: '', q6_capacidade: '', q7_funcionario: ''
+            q4_distancia: '', q5_altura: '', q6_capacidade: '',
+            q7_agua_rua: '', q8_bomba: '', q9_funcionario: '', obs: ''
         });
         setContato(CONTATO_VAZIO);
       }, 2500);
@@ -218,11 +225,18 @@ ${contatoParaTexto(contato)}`,
               <QuestionInput label="4. Distância (metros)" value={formData.q4_distancia} placeholder="Ex: 15" onChange={v => setFormData({...formData, q4_distancia: v})} />
               <QuestionInput label="5. Altura (metros)" value={formData.q5_altura} placeholder="Ex: 5" onChange={v => setFormData({...formData, q5_altura: v})} />
               <QuestionInput label="6. Capacidade (litros)" value={formData.q6_capacidade} placeholder="Ex: 10000" onChange={v => setFormData({...formData, q6_capacidade: v})} />
+              <QuestionSelect label="7. Está chegando água da rua?" value={formData.q7_agua_rua} onChange={v => setFormData({...formData, q7_agua_rua: v})} />
+              <QuestionSelect label="8. Já verificou se não é problema na bomba?" value={formData.q8_bomba} onChange={v => setFormData({...formData, q8_bomba: v})} />
             </div>
 
             <div className="space-y-2">
-              <label className="text-[10px] font-black text-slate-500 uppercase ml-1">7. Nome do Funcionário Responsável no Local</label>
-              <input required className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl font-bold focus:border-blue-500 outline-none" placeholder="Quem vai receber o caminhão?" value={formData.q7_funcionario} onChange={e => setFormData({...formData, q7_funcionario: e.target.value})} />
+              <label className="text-[10px] font-black text-slate-500 uppercase ml-1">9. Nome do Funcionário Responsável no Local</label>
+              <input required className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl font-bold focus:border-blue-500 outline-none" placeholder="Quem vai receber o caminhão?" value={formData.q9_funcionario} onChange={e => setFormData({...formData, q9_funcionario: e.target.value})} />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-[10px] font-black text-slate-500 uppercase ml-1">Observações (opcional)</label>
+              <textarea rows={3} maxLength={1000} className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl font-medium text-sm focus:border-blue-500 outline-none resize-y" placeholder="Algo mais que a Regional precise saber?" value={formData.obs} onChange={e => setFormData({...formData, obs: e.target.value})} />
             </div>
 
             {selectedSchoolId && (
