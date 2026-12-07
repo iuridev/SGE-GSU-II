@@ -2,6 +2,10 @@
 // Ver migration 20261205010000_planejamento_conjuntos.sql e a página
 // src/pages/PlanejamentoConjuntos.tsx.
 //
+// Quem responde: a URE (regional_admin) informa o maior turno e as turmas; a
+// escola informa os conjuntos prontos para uso. Os itens separados para
+// reforma vêm do levantamento da FUNAP (só informativo, fora do saldo).
+//
 // Necessidade da escola = turmas do maior turno × CONJUNTOS_POR_TURMA.
 // Saldo = conjuntos prontos − necessidade (> 0 sobra, < 0 déficit).
 // Saldo projetado = saldo − enviados + recebidos (remanejamentos autorizados
@@ -36,14 +40,17 @@ export interface RespostaConjuntos {
   id: string;
   ano: number;
   school_id: string;
-  /** Prontos para uso — NÃO inclui os separados para reforma. */
-  conjuntos_prontos: number;
-  /** Separados para reforma: só informativo, não entra no saldo. */
-  conjuntos_em_reforma: number;
-  maior_turno: Turno;
-  turmas_maior_turno: number;
+  /** Informado pela escola. Prontos para uso — NÃO inclui os separados para reforma. null = não informado. */
+  conjuntos_prontos: number | null;
+  /** Informado pela URE. null = não informado. */
+  maior_turno: Turno | null;
+  /** Informado pela URE. null = não informado. */
+  turmas_maior_turno: number | null;
+  /** Observação da escola. */
   observacoes: string | null;
   updated_at: string;
+  turmas_atualizado_em?: string | null;
+  prontos_atualizado_em?: string | null;
 }
 
 export interface Remanejamento {
@@ -60,11 +67,21 @@ export interface Remanejamento {
   created_at: string;
 }
 
-export type Situacao = 'DEFICIT' | 'SOBRA' | 'EQUILIBRADA' | 'SEM_RESPOSTA';
+/**
+ * SEM_RESPOSTA: a escola ainda não informou os conjuntos prontos.
+ * AGUARDANDO_URE: a escola informou, mas a URE ainda não informou turno/turmas.
+ */
+export type Situacao = 'DEFICIT' | 'SOBRA' | 'EQUILIBRADA' | 'AGUARDANDO_URE' | 'SEM_RESPOSTA';
 
 export interface SaldoEscola {
   escola: EscolaBase;
   resposta: RespostaConjuntos | null;
+  /** A escola informou os conjuntos prontos. */
+  escolaRespondeu: boolean;
+  /** A URE informou turno e turmas. */
+  ureRespondeu: boolean;
+  /** As duas partes responderam: entra no saldo e nas sugestões. */
+  completa: boolean;
   prontos: number;
   necessidade: number;
   /** prontos − necessidade, antes de qualquer remanejamento. */
@@ -106,8 +123,9 @@ export function distanciaKm(
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-export function situacaoDoSaldo(saldo: number, respondeu: boolean): Situacao {
-  if (!respondeu) return 'SEM_RESPOSTA';
+export function situacaoDoSaldo(saldo: number, escolaRespondeu: boolean, ureRespondeu = true): Situacao {
+  if (!escolaRespondeu) return 'SEM_RESPOSTA';
+  if (!ureRespondeu) return 'AGUARDANDO_URE';
   if (saldo < 0) return 'DEFICIT';
   if (saldo > 0) return 'SOBRA';
   return 'EQUILIBRADA';
@@ -128,26 +146,32 @@ export function calcularSaldos(
   }
   return escolas.map(escola => {
     const resposta = porEscola.get(escola.id) || null;
+    const escolaRespondeu = resposta?.conjuntos_prontos != null;
+    const ureRespondeu = resposta?.turmas_maior_turno != null;
+    const completa = escolaRespondeu && ureRespondeu;
     const prontos = resposta?.conjuntos_prontos ?? 0;
-    const necessidade = resposta ? necessidadeConjuntos(resposta.turmas_maior_turno) : 0;
-    const saldo = prontos - necessidade;
+    const necessidade = ureRespondeu ? necessidadeConjuntos(resposta!.turmas_maior_turno!) : 0;
+    const saldo = completa ? prontos - necessidade : 0;
     const env = enviados.get(escola.id) || 0;
     const rec = recebidos.get(escola.id) || 0;
     const saldoProjetado = saldo - env + rec;
     return {
-      escola, resposta, prontos, necessidade, saldo,
+      escola, resposta, escolaRespondeu, ureRespondeu, completa, prontos, necessidade, saldo,
       enviados: env, recebidos: rec, saldoProjetado,
-      situacao: situacaoDoSaldo(saldoProjetado, !!resposta),
+      situacao: situacaoDoSaldo(saldoProjetado, escolaRespondeu, ureRespondeu),
     };
   });
 }
 
 export interface ResumoRede {
   totalEscolas: number;
+  /** Escolas que informaram os conjuntos prontos. */
   responderam: number;
+  /** Escolas com turno/turmas informados pela URE. */
+  turmasInformadas: number;
+  /** Escolas com as duas partes respondidas (entram no saldo). */
+  completas: number;
   prontos: number;
-  /** Separados para reforma (fora do saldo). */
-  emReforma: number;
   necessidade: number;
   deficitTotal: number;
   sobraTotal: number;
@@ -158,17 +182,18 @@ export interface ResumoRede {
 }
 
 export function resumoRede(saldos: SaldoEscola[]): ResumoRede {
-  const resp = saldos.filter(s => s.resposta);
+  const resp = saldos.filter(s => s.completa);
   const deficit = resp.filter(s => s.saldoProjetado < 0);
   const sobra = resp.filter(s => s.saldoProjetado > 0);
   const deficitTotal = deficit.reduce((t, s) => t - s.saldoProjetado, 0);
   const sobraTotal = sobra.reduce((t, s) => t + s.saldoProjetado, 0);
   return {
     totalEscolas: saldos.length,
-    responderam: resp.length,
-    prontos: resp.reduce((t, s) => t + s.prontos, 0),
-    emReforma: resp.reduce((t, s) => t + (s.resposta?.conjuntos_em_reforma || 0), 0),
-    necessidade: resp.reduce((t, s) => t + s.necessidade, 0),
+    responderam: saldos.filter(s => s.escolaRespondeu).length,
+    turmasInformadas: saldos.filter(s => s.ureRespondeu).length,
+    completas: resp.length,
+    prontos: saldos.reduce((t, s) => t + (s.escolaRespondeu ? s.prontos : 0), 0),
+    necessidade: saldos.reduce((t, s) => t + s.necessidade, 0),
     deficitTotal,
     sobraTotal,
     escolasDeficit: deficit.length,
@@ -190,7 +215,7 @@ export function sugerirRemanejamentos(saldos: SaldoEscola[], reserva = 0): Suges
   const disponivel = new Map<string, number>();
   const falta = new Map<string, number>();
   for (const s of saldos) {
-    if (!s.resposta) continue;
+    if (!s.completa) continue;
     if (s.saldoProjetado - margem > 0) disponivel.set(s.escola.id, s.saldoProjetado - margem);
     else if (s.saldoProjetado < 0) falta.set(s.escola.id, -s.saldoProjetado);
   }
@@ -235,7 +260,7 @@ export function doadorasProximas(saldos: SaldoEscola[], destinoId: string, reser
   if (!destino) return [];
   const margem = Math.max(0, Math.floor(reserva || 0));
   return saldos
-    .filter(s => s.resposta && s.escola.id !== destinoId && s.saldoProjetado - margem > 0)
+    .filter(s => s.completa && s.escola.id !== destinoId && s.saldoProjetado - margem > 0)
     .map(s => ({ saldo: s, disponivel: s.saldoProjetado - margem, km: distanciaKm(s.escola, destino.escola) }))
     .sort((a, b) => (a.km ?? Number.POSITIVE_INFINITY) - (b.km ?? Number.POSITIVE_INFINITY));
 }
@@ -243,4 +268,81 @@ export function doadorasProximas(saldos: SaldoEscola[], destinoId: string, reser
 export function formatarKm(km: number | null | undefined): string {
   if (km == null) return 's/ coordenadas';
   return `${km.toLocaleString('pt-BR', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} km`;
+}
+
+// ---------------------------------------------------------------------------
+// Itens separados para reforma — vêm do levantamento da FUNAP (edge function
+// reforma-funap: listar_respostas + listar_atendimentos). Só informativo: não
+// entram no saldo (não há garantia de que voltem a tempo do ano letivo).
+
+/** Resposta do levantamento FUNAP (campos usados aqui; números vêm como texto do Sheets). */
+export interface FunapRespostaLite {
+  id: string;
+  escola_id: string;
+  ciclo?: string;
+  cja05_carteiras?: string | number;
+  cja05_cadeiras?: string | number;
+  cja06_carteiras?: string | number;
+  cja06_cadeiras?: string | number;
+}
+
+export interface FunapAtendimentoLite {
+  resposta_id: string;
+  atendimento?: string;
+  recebimento_data?: string;
+  atend_cja05_carteiras?: string | number;
+  atend_cja05_cadeiras?: string | number;
+  atend_cja06_carteiras?: string | number;
+  atend_cja06_cadeiras?: string | number;
+}
+
+export interface ItensReforma {
+  carteiras: number;
+  cadeiras: number;
+  /** Ciclo do levantamento FUNAP usado. */
+  ciclo: number;
+}
+
+const num = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+};
+
+/**
+ * Itens que cada escola mantém separados para reforma: a resposta do ciclo
+ * FUNAP mais recente da escola, descontado o que já voltou reformado
+ * (atendimentos ATENDIDA com recebimento confirmado pela escola).
+ */
+export function itensEmReformaPorEscola(
+  respostas: FunapRespostaLite[],
+  atendimentos: FunapAtendimentoLite[],
+): Map<string, ItensReforma> {
+  const ultima = new Map<string, FunapRespostaLite>();
+  const cicloDe = (r: FunapRespostaLite) => Math.max(1, Math.floor(Number(r.ciclo) || 1));
+  for (const r of respostas) {
+    if (!r.escola_id) continue;
+    const atual = ultima.get(r.escola_id);
+    if (!atual || cicloDe(r) > cicloDe(atual)) ultima.set(r.escola_id, r);
+  }
+  const voltou = new Map<string, { carteiras: number; cadeiras: number }>();
+  for (const a of atendimentos) {
+    if (a.atendimento !== 'ATENDIDA' || !a.recebimento_data) continue;
+    const v = voltou.get(a.resposta_id) || { carteiras: 0, cadeiras: 0 };
+    v.carteiras += num(a.atend_cja05_carteiras) + num(a.atend_cja06_carteiras);
+    v.cadeiras += num(a.atend_cja05_cadeiras) + num(a.atend_cja06_cadeiras);
+    voltou.set(a.resposta_id, v);
+  }
+  const out = new Map<string, ItensReforma>();
+  for (const [escolaId, r] of ultima) {
+    const v = voltou.get(r.id) || { carteiras: 0, cadeiras: 0 };
+    const carteiras = Math.max(0, num(r.cja05_carteiras) + num(r.cja06_carteiras) - v.carteiras);
+    const cadeiras = Math.max(0, num(r.cja05_cadeiras) + num(r.cja06_cadeiras) - v.cadeiras);
+    out.set(escolaId, { carteiras, cadeiras, ciclo: cicloDe(r) });
+  }
+  return out;
+}
+
+export function formatarItensReforma(i: ItensReforma | undefined | null): string {
+  if (!i || (!i.carteiras && !i.cadeiras)) return '';
+  return `${i.carteiras.toLocaleString('pt-BR')} cart. / ${i.cadeiras.toLocaleString('pt-BR')} cad.`;
 }

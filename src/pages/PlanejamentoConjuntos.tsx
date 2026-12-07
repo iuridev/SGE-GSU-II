@@ -11,14 +11,19 @@ import {
 import {
   CONJUNTOS_POR_TURMA, TURNOS, TURNO_LABEL, anoPlanejamentoPadrao, necessidadeConjuntos,
   calcularSaldos, resumoRede, sugerirRemanejamentos, doadorasProximas, formatarKm,
+  itensEmReformaPorEscola, formatarItensReforma,
   type EscolaBase, type RespostaConjuntos, type Remanejamento, type SaldoEscola, type Situacao,
-  type Turno, type StatusRemanejamento, type Sugestao,
+  type Turno, type StatusRemanejamento, type Sugestao, type ItensReforma,
+  type FunapRespostaLite, type FunapAtendimentoLite,
 } from '../lib/planejamentoConjuntos';
 
 // Planejamento anual de conjuntos de alunos (cadeira + carteira).
-// - school_manager: informa conjuntos prontos para uso + maior turno/turmas.
-// - regional_admin: vê déficit/sobra da rede, recebe sugestões de
-//   remanejamento pela menor distância e autoriza as transferências.
+// - school_manager: informa conjuntos prontos para uso + observação.
+// - regional_admin: informa o maior turno e as turmas de cada escola, vê
+//   déficit/sobra da rede, recebe sugestões de remanejamento pela menor
+//   distância e autoriza as transferências.
+// - Itens separados para reforma: vêm do levantamento da FUNAP (edge function
+//   reforma-funap), só informativos — não entram no saldo.
 // - supervisor/dirigente/chefe_departamento: somente leitura.
 // Ver migration 20261205010000_planejamento_conjuntos.sql.
 
@@ -31,6 +36,7 @@ const SITUACAO_INFO: Record<Situacao, { label: string; cls: string }> = {
   DEFICIT: { label: 'Déficit', cls: 'bg-red-50 text-red-700 border-red-200' },
   SOBRA: { label: 'Sobra', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   EQUILIBRADA: { label: 'Equilibrada', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+  AGUARDANDO_URE: { label: 'Aguardando URE', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
   SEM_RESPOSTA: { label: 'Sem resposta', cls: 'bg-slate-100 text-slate-500 border-slate-200' },
 };
 
@@ -44,17 +50,22 @@ const fmt = (n: number) => n.toLocaleString('pt-BR');
 const fmtSaldo = (n: number) => (n > 0 ? `+${fmt(n)}` : fmt(n));
 const fmtData = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString('pt-BR') : '—');
 
-interface FormResposta {
-  school_id: string;
-  conjuntos_prontos: string;
-  conjuntos_em_reforma: string;
-  maior_turno: Turno | '';
-  turmas_maior_turno: string;
-  observacoes: string;
-}
+// A escola responde prontos + observação; a URE responde turno + turmas.
+type FormResposta =
+  | { modo: 'escola'; school_id: string; conjuntos_prontos: string; observacoes: string }
+  | { modo: 'ure'; school_id: string; maior_turno: Turno | ''; turmas_maior_turno: string };
 
 type Aba = 'escolas' | 'remanejamento';
-type FiltroSituacao = 'TODAS' | Situacao;
+/** SEM_TURMAS: escolas cujo turno/turmas a URE ainda não informou. */
+type FiltroSituacao = 'TODAS' | Situacao | 'SEM_TURMAS';
+type StatusFunap = 'carregando' | 'ok' | 'erro';
+
+async function invocarFunap<T>(action: string): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('reforma-funap', { body: { action } });
+  if (error) throw error;
+  if ((data as { error?: string } | null)?.error) throw new Error((data as { error: string }).error);
+  return data as T;
+}
 
 function Badge({ cls, children }: { cls: string; children: ReactNode }) {
   return <span className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${cls}`}>{children}</span>;
@@ -81,6 +92,8 @@ export default function PlanejamentoConjuntos() {
   const [escolas, setEscolas] = useState<EscolaBase[]>([]);
   const [respostas, setRespostas] = useState<RespostaConjuntos[]>([]);
   const [remanejamentos, setRemanejamentos] = useState<Remanejamento[]>([]);
+  const [reforma, setReforma] = useState<Map<string, ItensReforma>>(new Map());
+  const [statusFunap, setStatusFunap] = useState<StatusFunap>('carregando');
 
   const [aba, setAba] = useState<Aba>('escolas');
   const [busca, setBusca] = useState('');
@@ -129,6 +142,32 @@ export default function PlanejamentoConjuntos() {
 
   useEffect(() => { carregar(); }, [carregar]);
 
+  // Itens separados para reforma: levantamento da FUNAP (planilha). Carrega à
+  // parte porque o Sheets é mais lento e não pode travar a página.
+  const carregarFunap = useCallback(async () => {
+    setStatusFunap('carregando');
+    try {
+      const [resp, atend] = await Promise.all([
+        invocarFunap<FunapRespostaLite[]>('listar_respostas'),
+        invocarFunap<FunapAtendimentoLite[]>('listar_atendimentos'),
+      ]);
+      setReforma(itensEmReformaPorEscola(resp || [], atend || []));
+      setStatusFunap('ok');
+    } catch (e) {
+      console.error('FUNAP:', e);
+      setStatusFunap('erro');
+    }
+  }, []);
+
+  useEffect(() => { carregarFunap(); }, [carregarFunap]);
+
+  const totalReforma = useMemo(() => {
+    let carteiras = 0, cadeiras = 0;
+    for (const i of reforma.values()) { carteiras += i.carteiras; cadeiras += i.cadeiras; }
+    return { carteiras, cadeiras, ciclo: 0 } as ItensReforma;
+  }, [reforma]);
+
+
   const saldos = useMemo(() => calcularSaldos(escolas, respostas, remanejamentos), [escolas, respostas, remanejamentos]);
   const resumo = useMemo(() => resumoRede(saldos), [saldos]);
   const sugestoes = useMemo(() => sugerirRemanejamentos(saldos, reserva), [saldos, reserva]);
@@ -137,44 +176,63 @@ export default function PlanejamentoConjuntos() {
 
   const saldosFiltrados = useMemo(() => {
     const termo = busca.trim().toLowerCase();
-    const ordem: Record<Situacao, number> = { DEFICIT: 0, SOBRA: 1, EQUILIBRADA: 2, SEM_RESPOSTA: 3 };
+    const ordem: Record<Situacao, number> = { DEFICIT: 0, SOBRA: 1, EQUILIBRADA: 2, AGUARDANDO_URE: 3, SEM_RESPOSTA: 4 };
     return saldos
-      .filter(s => filtro === 'TODAS' || s.situacao === filtro)
+      .filter(s => filtro === 'TODAS' || (filtro === 'SEM_TURMAS' ? !s.ureRespondeu : s.situacao === filtro))
       .filter(s => !termo || s.escola.name.toLowerCase().includes(termo))
       .sort((a, b) => ordem[a.situacao] - ordem[b.situacao] || a.saldoProjetado - b.saldoProjetado || a.escola.name.localeCompare(b.escola.name));
   }, [saldos, busca, filtro]);
 
   // ---------------------------------------------------------------- ações
-  const abrirForm = (schoolId: string) => {
+  const abrirFormEscola = (schoolId: string) => {
     const r = respostas.find(x => x.school_id === schoolId);
     setForm({
+      modo: 'escola',
       school_id: schoolId,
-      conjuntos_prontos: r ? String(r.conjuntos_prontos) : '',
-      conjuntos_em_reforma: r?.conjuntos_em_reforma ? String(r.conjuntos_em_reforma) : '',
-      maior_turno: r?.maior_turno || '',
-      turmas_maior_turno: r ? String(r.turmas_maior_turno) : '',
+      conjuntos_prontos: r?.conjuntos_prontos != null ? String(r.conjuntos_prontos) : '',
       observacoes: r?.observacoes || '',
     });
   };
 
-  const salvarResposta = async () => {
+  const abrirFormUre = (schoolId: string) => {
+    const r = respostas.find(x => x.school_id === schoolId);
+    setForm({
+      modo: 'ure',
+      school_id: schoolId,
+      maior_turno: r?.maior_turno || '',
+      turmas_maior_turno: r?.turmas_maior_turno != null ? String(r.turmas_maior_turno) : '',
+    });
+  };
+
+  // Próxima escola (na ordem da lista) ainda sem turno/turmas — agiliza o
+  // preenchimento da URE escola por escola.
+  const proximaSemTurmas = (atualId: string) => {
+    const lista = saldosFiltrados.length ? saldosFiltrados : saldos;
+    const i = lista.findIndex(s => s.escola.id === atualId);
+    const ordem = [...lista.slice(i + 1), ...lista.slice(0, Math.max(0, i))];
+    return ordem.find(s => !s.ureRespondeu && s.escola.id !== atualId)?.escola.id ?? null;
+  };
+
+  const salvarResposta = async (irParaProxima = false) => {
     if (!form) return;
-    const prontos = Number(form.conjuntos_prontos);
-    const turmas = Number(form.turmas_maior_turno);
-    const emReforma = form.conjuntos_em_reforma === '' ? 0 : Number(form.conjuntos_em_reforma);
-    if (form.conjuntos_prontos === '' || !Number.isInteger(prontos) || prontos < 0) return void toast.error('Informe a quantidade de conjuntos prontos para uso (número inteiro).');
-    if (!Number.isInteger(emReforma) || emReforma < 0) return void toast.error('Quantidade separada para reforma inválida (número inteiro).');
-    if (!form.maior_turno) return void toast.error('Selecione o maior turno da escola.');
-    if (form.turmas_maior_turno === '' || !Number.isInteger(turmas) || turmas < 0) return void toast.error('Informe a quantidade de turmas do maior turno (número inteiro).');
+    // Upsert só com as colunas da parte que está respondendo: o PostgREST não
+    // toca nas demais, então uma parte não apaga a resposta da outra.
+    let parte: Record<string, unknown>;
+    if (form.modo === 'escola') {
+      const prontos = Number(form.conjuntos_prontos);
+      if (form.conjuntos_prontos === '' || !Number.isInteger(prontos) || prontos < 0) return void toast.error('Informe a quantidade de conjuntos prontos para uso (número inteiro).');
+      parte = { conjuntos_prontos: prontos, observacoes: form.observacoes.trim() || null };
+    } else {
+      const turmas = Number(form.turmas_maior_turno);
+      if (!form.maior_turno) return void toast.error('Selecione o maior turno da escola.');
+      if (form.turmas_maior_turno === '' || !Number.isInteger(turmas) || turmas < 0) return void toast.error('Informe a quantidade de turmas do maior turno (número inteiro).');
+      parte = { maior_turno: form.maior_turno, turmas_maior_turno: turmas };
+    }
     setSalvando('form');
     const { error } = await db.from('planejamento_conjuntos').upsert({
       ano,
       school_id: form.school_id,
-      conjuntos_prontos: prontos,
-      conjuntos_em_reforma: emReforma,
-      maior_turno: form.maior_turno,
-      turmas_maior_turno: turmas,
-      observacoes: form.observacoes.trim() || null,
+      ...parte,
       updated_by: userId,
     }, { onConflict: 'ano,school_id' });
     setSalvando(null);
@@ -183,8 +241,10 @@ export default function PlanejamentoConjuntos() {
       return void toast.error('Não foi possível salvar as informações.');
     }
     toast.success('Informações salvas.');
-    setForm(null);
-    carregar();
+    const proxima = irParaProxima && form.modo === 'ure' ? proximaSemTurmas(form.school_id) : null;
+    await carregar();
+    if (proxima) abrirFormUre(proxima);
+    else setForm(null);
   };
 
   const chaveSug = (s: Sugestao) => `${s.origemId}|${s.destinoId}`;
@@ -280,13 +340,21 @@ export default function PlanejamentoConjuntos() {
   };
 
   const exportarCsv = () => {
-    const cab = ['Escola', 'Situação', 'Conjuntos prontos', 'Em reforma (não conta)', 'Maior turno', 'Turmas', 'Necessidade', 'Saldo inicial', 'Enviados', 'Recebidos', 'Saldo projetado', 'Atualizado em', 'Observações'];
-    const linhas = saldosFiltrados.map(s => [
-      s.escola.name, SITUACAO_INFO[s.situacao].label,
-      s.resposta ? s.prontos : '', s.resposta ? s.resposta.conjuntos_em_reforma || 0 : '', s.resposta ? TURNO_LABEL[s.resposta.maior_turno] : '', s.resposta?.turmas_maior_turno ?? '',
-      s.resposta ? s.necessidade : '', s.resposta ? s.saldo : '', s.enviados, s.recebidos,
-      s.resposta ? s.saldoProjetado : '', s.resposta ? fmtData(s.resposta.updated_at) : '', s.resposta?.observacoes || '',
-    ]);
+    const cab = ['Escola', 'Situação', 'Conjuntos prontos (escola)', 'Carteiras em reforma (FUNAP)', 'Cadeiras em reforma (FUNAP)', 'Maior turno (URE)', 'Turmas (URE)', 'Necessidade', 'Saldo inicial', 'Enviados', 'Recebidos', 'Saldo projetado', 'Escola atualizou em', 'URE atualizou em', 'Observações da escola'];
+    const linhas = saldosFiltrados.map(s => {
+      const rf = reforma.get(s.escola.id);
+      return [
+        s.escola.name, SITUACAO_INFO[s.situacao].label,
+        s.escolaRespondeu ? s.prontos : '',
+        statusFunap === 'ok' ? rf?.carteiras ?? 0 : '', statusFunap === 'ok' ? rf?.cadeiras ?? 0 : '',
+        s.resposta?.maior_turno ? TURNO_LABEL[s.resposta.maior_turno] : '', s.resposta?.turmas_maior_turno ?? '',
+        s.ureRespondeu ? s.necessidade : '', s.completa ? s.saldo : '', s.enviados, s.recebidos,
+        s.completa ? s.saldoProjetado : '',
+        s.escolaRespondeu ? fmtData(s.resposta?.prontos_atualizado_em || s.resposta?.updated_at) : '',
+        s.ureRespondeu ? fmtData(s.resposta?.turmas_atualizado_em || s.resposta?.updated_at) : '',
+        s.resposta?.observacoes || '',
+      ];
+    });
     const csv = [cab, ...linhas]
       .map(l => l.map(c => `"${String(c).replace(/"/g, '""')}"`).join(';'))
       .join('\r\n');
@@ -316,7 +384,7 @@ export default function PlanejamentoConjuntos() {
         <select value={ano} onChange={e => setAno(Number(e.target.value))} className={`${inputCls} w-auto font-bold`} aria-label="Ano letivo">
           {anos.map(a => <option key={a} value={a}>Ano letivo {a}</option>)}
         </select>
-        <button onClick={carregar} className="flex items-center gap-2 px-3 py-2 text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 text-sm">
+        <button onClick={() => { carregar(); carregarFunap(); }} className="flex items-center gap-2 px-3 py-2 text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 text-sm">
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Atualizar
         </button>
         {!isEscola && (
@@ -355,65 +423,85 @@ export default function PlanejamentoConjuntos() {
     </div>
   );
 
+  const respostaDoForm = form ? respostas.find(r => r.school_id === form.school_id) : undefined;
+  const reformaDoForm = form ? reforma.get(form.school_id) : undefined;
+
+  const avisoReformaFunap = form && (
+    <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-xs flex gap-2">
+      <AlertTriangle size={16} className="shrink-0" />
+      <span>
+        <b>Não conte os conjuntos separados para reforma</b> (FUNAP): não há garantia de que voltem a tempo do início do ano letivo.
+        {' '}Eles vêm automaticamente do levantamento da página <b>Reforma FUNAP</b>
+        {statusFunap === 'ok' && formatarItensReforma(reformaDoForm) ? <> — hoje: <b>{formatarItensReforma(reformaDoForm)}</b> (ciclo {reformaDoForm!.ciclo}).</> : '.'}
+      </span>
+    </div>
+  );
+
   const modalForm = form && (
     <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setForm(null)}>
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between p-5 border-b border-slate-100">
           <div>
-            <h2 className="font-bold text-slate-800">Conjuntos de alunos — {ano}</h2>
+            <h2 className="font-bold text-slate-800">{form.modo === 'ure' ? 'Maior turno e turmas' : 'Conjuntos prontos para uso'} — {ano}</h2>
             <p className="text-xs text-slate-500">{nomeEscola.get(form.school_id)}</p>
           </div>
           <button onClick={() => setForm(null)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label="Fechar"><X size={18} /></button>
         </div>
-        <div className="p-5 space-y-4">
-          <label className="block">
-            <span className="text-xs font-bold text-slate-600">Conjuntos prontos para uso</span>
-            <input type="number" min={0} step={1} className={`${inputCls} mt-1`} value={form.conjuntos_prontos} onChange={e => setForm({ ...form, conjuntos_prontos: e.target.value })} placeholder="Ex.: 420" />
-            <span className="text-[11px] text-slate-400">Conte só os conjuntos completos (cadeira + carteira) em condição de uso hoje.</span>
-          </label>
-          <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-xs flex gap-2">
-            <AlertTriangle size={16} className="shrink-0" />
-            <span><b>Não conte os conjuntos separados para reforma</b> (ex.: FUNAP): não há garantia de que voltem a tempo do início do ano letivo. Informe-os no campo abaixo.</span>
+        {form.modo === 'escola' ? (
+          <div className="p-5 space-y-4">
+            <label className="block">
+              <span className="text-xs font-bold text-slate-600">Conjuntos prontos para uso</span>
+              <input type="number" min={0} step={1} className={`${inputCls} mt-1`} value={form.conjuntos_prontos} onChange={e => setForm({ ...form, conjuntos_prontos: e.target.value })} placeholder="Ex.: 420" autoFocus />
+              <span className="text-[11px] text-slate-400">Conte só os conjuntos completos (cadeira + carteira) em condição de uso hoje.</span>
+            </label>
+            {avisoReformaFunap}
+            <label className="block">
+              <span className="text-xs font-bold text-slate-600">Observações (opcional)</span>
+              <textarea rows={2} className={`${inputCls} mt-1`} value={form.observacoes} onChange={e => setForm({ ...form, observacoes: e.target.value })} placeholder="Ex.: sala nova prevista para o 2º semestre" />
+            </label>
           </div>
-          <label className="block">
-            <span className="text-xs font-bold text-slate-600">Conjuntos separados para reforma (opcional)</span>
-            <input type="number" min={0} step={1} className={`${inputCls} mt-1`} value={form.conjuntos_em_reforma} onChange={e => setForm({ ...form, conjuntos_em_reforma: e.target.value })} placeholder="Ex.: 30" />
-            <span className="text-[11px] text-slate-400">Apenas informativo para a URE — não entra no cálculo de sobra/falta.</span>
-          </label>
-          <div>
-            <span className="text-xs font-bold text-slate-600">Maior turno da escola</span>
-            <div className="grid grid-cols-2 gap-2 mt-1">
-              {TURNOS.map(t => (
-                <button key={t} type="button" onClick={() => setForm({ ...form, maior_turno: t })}
-                  className={`px-3 py-2 rounded-lg border text-sm font-semibold text-left transition-all ${form.maior_turno === t ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
-                  {TURNO_LABEL[t]}
-                </button>
-              ))}
-            </div>
-            <span className="text-[11px] text-slate-400">O turno com mais turmas ao mesmo tempo em sala de aula.</span>
-          </div>
-          <label className="block">
-            <span className="text-xs font-bold text-slate-600">Quantidade de turmas nesse turno</span>
-            <input type="number" min={0} step={1} className={`${inputCls} mt-1`} value={form.turmas_maior_turno} onChange={e => setForm({ ...form, turmas_maior_turno: e.target.value })} placeholder="Ex.: 12" />
-          </label>
-          <label className="block">
-            <span className="text-xs font-bold text-slate-600">Observações (opcional)</span>
-            <textarea rows={2} className={`${inputCls} mt-1`} value={form.observacoes} onChange={e => setForm({ ...form, observacoes: e.target.value })} placeholder="Ex.: sala nova prevista para o 2º semestre" />
-          </label>
-          {form.conjuntos_prontos !== '' && form.turmas_maior_turno !== '' && (() => {
-            const nec = necessidadeConjuntos(Number(form.turmas_maior_turno));
-            const saldo = Number(form.conjuntos_prontos) - nec;
-            return (
-              <div className={`rounded-xl p-3 text-sm border ${saldo < 0 ? 'bg-red-50 border-red-200 text-red-800' : saldo > 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-blue-50 border-blue-200 text-blue-800'}`}>
-                Necessidade: <b>{fmt(nec)}</b> conjuntos ({form.turmas_maior_turno} turmas × {CONJUNTOS_POR_TURMA}) ·{' '}
-                {saldo < 0 ? <>faltam <b>{fmt(-saldo)}</b></> : saldo > 0 ? <>sobram <b>{fmt(saldo)}</b></> : <>quantidade exata</>}
+        ) : (
+          <div className="p-5 space-y-4">
+            <div>
+              <span className="text-xs font-bold text-slate-600">Maior turno da escola</span>
+              <div className="grid grid-cols-2 gap-2 mt-1">
+                {TURNOS.map(t => (
+                  <button key={t} type="button" onClick={() => setForm({ ...form, maior_turno: t })}
+                    className={`px-3 py-2 rounded-lg border text-sm font-semibold text-left transition-all ${form.maior_turno === t ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                    {TURNO_LABEL[t]}
+                  </button>
+                ))}
               </div>
-            );
-          })()}
-        </div>
-        <div className="flex justify-end gap-2 p-5 border-t border-slate-100">
+              <span className="text-[11px] text-slate-400">O turno com mais turmas ao mesmo tempo em sala de aula.</span>
+            </div>
+            <label className="block">
+              <span className="text-xs font-bold text-slate-600">Quantidade de turmas nesse turno</span>
+              <input type="number" min={0} step={1} className={`${inputCls} mt-1`} value={form.turmas_maior_turno} onChange={e => setForm({ ...form, turmas_maior_turno: e.target.value })} placeholder="Ex.: 12" />
+            </label>
+            {form.turmas_maior_turno !== '' && (() => {
+              const nec = necessidadeConjuntos(Number(form.turmas_maior_turno));
+              const prontos = respostaDoForm?.conjuntos_prontos;
+              const saldo = prontos == null ? null : prontos - nec;
+              return (
+                <div className={`rounded-xl p-3 text-sm border ${saldo == null ? 'bg-slate-50 border-slate-200 text-slate-700' : saldo < 0 ? 'bg-red-50 border-red-200 text-red-800' : saldo > 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-blue-50 border-blue-200 text-blue-800'}`}>
+                  Necessidade: <b>{fmt(nec)}</b> conjuntos ({form.turmas_maior_turno} turmas × {CONJUNTOS_POR_TURMA}) ·{' '}
+                  {saldo == null ? <>a escola ainda não informou os prontos</>
+                    : saldo < 0 ? <>escola tem {fmt(prontos!)} prontos — faltam <b>{fmt(-saldo)}</b></>
+                    : saldo > 0 ? <>escola tem {fmt(prontos!)} prontos — sobram <b>{fmt(saldo)}</b></>
+                    : <>escola tem a quantidade exata</>}
+                </div>
+              );
+            })()}
+          </div>
+        )}
+        <div className="flex justify-end gap-2 p-5 border-t border-slate-100 flex-wrap">
           <button onClick={() => setForm(null)} className="px-4 py-2 text-sm text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">Cancelar</button>
-          <button onClick={salvarResposta} disabled={salvando === 'form'} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium disabled:opacity-60">
+          {form.modo === 'ure' && (
+            <button onClick={() => salvarResposta(true)} disabled={salvando === 'form'} className="flex items-center gap-2 px-4 py-2 text-blue-700 border border-blue-200 bg-blue-50 rounded-lg hover:bg-blue-100 text-sm font-medium disabled:opacity-60">
+              <ArrowRight size={16} /> Salvar e próxima sem turmas
+            </button>
+          )}
+          <button onClick={() => salvarResposta()} disabled={salvando === 'form'} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium disabled:opacity-60">
             {salvando === 'form' ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />} Salvar
           </button>
         </div>
@@ -443,27 +531,29 @@ export default function PlanejamentoConjuntos() {
                   <h2 className="font-bold text-slate-800 text-lg mt-1">Informações para {ano}</h2>
                 </div>
                 {!readOnly && (
-                  <button onClick={() => abrirForm(meu.escola.id)} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium">
-                    {meu.resposta ? <><Pencil size={16} /> Atualizar informações</> : <><Plus size={16} /> Informar agora</>}
+                  <button onClick={() => abrirFormEscola(meu.escola.id)} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium">
+                    {meu.escolaRespondeu ? <><Pencil size={16} /> Atualizar conjuntos prontos</> : <><Plus size={16} /> Informar agora</>}
                   </button>
                 )}
               </div>
-              {!meu.resposta ? (
+              {!meu.escolaRespondeu && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 text-sm flex gap-2">
                   <AlertTriangle size={18} className="shrink-0" />
-                  <span>A URE precisa saber quantos conjuntos de alunos (cadeira + carteira) a escola tem prontos para uso e quantas turmas tem no maior turno de {ano}. Clique em <b>Informar agora</b>.</span>
+                  <span>A URE precisa saber quantos conjuntos de alunos (cadeira + carteira) a escola tem <b>prontos para uso</b> para {ano}. Clique em <b>Informar agora</b>.</span>
                 </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    <Kpi titulo="Prontos para uso" valor={fmt(meu.prontos)} sub={meu.resposta.conjuntos_em_reforma ? `+${fmt(meu.resposta.conjuntos_em_reforma)} em reforma (não contam)` : undefined} cor="text-slate-800" />
-                    <Kpi titulo="Maior turno" valor={String(meu.resposta.turmas_maior_turno)} sub={`turmas · ${TURNO_LABEL[meu.resposta.maior_turno]}`} cor="text-slate-800" />
-                    <Kpi titulo="Necessidade" valor={fmt(meu.necessidade)} sub={`${CONJUNTOS_POR_TURMA} por turma`} cor="text-slate-800" />
-                    <Kpi titulo="Saldo" valor={fmtSaldo(meu.saldoProjetado)} sub={meu.enviados || meu.recebidos ? 'após remanejamentos' : undefined}
-                      cor={meu.saldoProjetado < 0 ? 'text-red-600' : meu.saldoProjetado > 0 ? 'text-emerald-600' : 'text-blue-600'} />
-                  </div>
-                  <p className="text-xs text-slate-400">Atualizado em {fmtData(meu.resposta.updated_at)}{meu.resposta.observacoes ? ` · ${meu.resposta.observacoes}` : ''}</p>
-                </>
+              )}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <Kpi titulo="Prontos para uso" valor={meu.escolaRespondeu ? fmt(meu.prontos) : '—'} sub="informado pela escola" cor="text-slate-800" />
+                <Kpi titulo="Em reforma (FUNAP)" valor={statusFunap === 'ok' ? (formatarItensReforma(reforma.get(meu.escola.id)) || '0') : '…'}
+                  sub={statusFunap === 'erro' ? 'não foi possível consultar' : 'não contam no saldo'} cor="text-amber-600" />
+                <Kpi titulo="Maior turno" valor={meu.ureRespondeu ? String(meu.resposta!.turmas_maior_turno) : '—'}
+                  sub={meu.ureRespondeu ? `turmas · ${meu.resposta!.maior_turno ? TURNO_LABEL[meu.resposta!.maior_turno] : ''} · informado pela URE` : 'aguardando a URE informar'} cor="text-slate-800" />
+                <Kpi titulo="Saldo" valor={meu.completa ? fmtSaldo(meu.saldoProjetado) : '—'}
+                  sub={meu.completa ? `necessidade ${fmt(meu.necessidade)}${meu.enviados || meu.recebidos ? ' · após remanejamentos' : ''}` : 'depende das duas respostas'}
+                  cor={!meu.completa ? 'text-slate-400' : meu.saldoProjetado < 0 ? 'text-red-600' : meu.saldoProjetado > 0 ? 'text-emerald-600' : 'text-blue-600'} />
+              </div>
+              {meu.escolaRespondeu && (
+                <p className="text-xs text-slate-400">Atualizado em {fmtData(meu.resposta?.prontos_atualizado_em || meu.resposta?.updated_at)}{meu.resposta?.observacoes ? ` · ${meu.resposta.observacoes}` : ''}</p>
               )}
             </div>
             <div className="bg-white rounded-2xl border border-slate-100 shadow-sm">
@@ -488,14 +578,32 @@ export default function PlanejamentoConjuntos() {
       {cabecalho}
 
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <Kpi titulo="Responderam" valor={`${resumo.responderam}/${resumo.totalEscolas}`} sub={`${resumo.totalEscolas - resumo.responderam} sem resposta`} cor="text-slate-800" />
-        <Kpi titulo="Conjuntos prontos" valor={fmt(resumo.prontos)} sub={`necessidade: ${fmt(resumo.necessidade)}${resumo.emReforma ? ` · ${fmt(resumo.emReforma)} em reforma (fora do saldo)` : ''}`} cor="text-slate-800" />
+        <Kpi titulo="Respostas" valor={`${resumo.completas}/${resumo.totalEscolas}`}
+          sub={`escolas: ${resumo.responderam} · URE (turmas): ${resumo.turmasInformadas}`} cor="text-slate-800" />
+        <Kpi titulo="Conjuntos prontos" valor={fmt(resumo.prontos)}
+          sub={`necessidade: ${fmt(resumo.necessidade)}${statusFunap === 'ok' && (totalReforma.carteiras || totalReforma.cadeiras) ? ` · FUNAP: ${formatarItensReforma(totalReforma)} (fora do saldo)` : ''}`} cor="text-slate-800" />
         <Kpi titulo="Déficit" valor={fmt(resumo.deficitTotal)} sub={`${resumo.escolasDeficit} escolas`} cor="text-red-600" />
         <Kpi titulo="Sobra" valor={fmt(resumo.sobraTotal)} sub={`${resumo.escolasSobra} escolas`} cor="text-emerald-600" />
         <Kpi titulo="Saldo da rede" valor={fmtSaldo(resumo.saldoRede)} sub="sobra − déficit" cor={resumo.saldoRede < 0 ? 'text-red-600' : 'text-emerald-600'} />
       </div>
 
-      {resumo.responderam > 0 && resumo.saldoRede < 0 && (
+      {isAdmin && resumo.turmasInformadas < resumo.totalEscolas && (
+        <div className="bg-violet-50 border border-violet-200 text-violet-800 rounded-xl p-3 text-sm flex gap-2 items-center flex-wrap">
+          <Info size={18} className="shrink-0" />
+          <span className="flex-1">Faltam <b>{resumo.totalEscolas - resumo.turmasInformadas}</b> escolas com maior turno/turmas informados pela URE — sem isso o saldo não é calculado.</span>
+          <button onClick={() => { setAba('escolas'); setFiltro('SEM_TURMAS'); }} className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700">Ver pendentes</button>
+        </div>
+      )}
+
+      {statusFunap === 'erro' && (
+        <div className="bg-slate-50 border border-slate-200 text-slate-600 rounded-xl p-3 text-xs flex gap-2 items-center">
+          <AlertTriangle size={16} className="shrink-0 text-amber-500" />
+          <span className="flex-1">Não foi possível consultar o levantamento da FUNAP (itens em reforma). O restante da página funciona normalmente.</span>
+          <button onClick={carregarFunap} className="underline font-semibold">Tentar de novo</button>
+        </div>
+      )}
+
+      {resumo.completas > 0 && resumo.saldoRede < 0 && (
         <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-sm flex gap-2">
           <AlertTriangle size={18} className="shrink-0" />
           <span>Mesmo remanejando toda a sobra, faltam <b>{fmt(-resumo.saldoRede)}</b> conjuntos na rede — será preciso aquisição ou reforma (ex.: FUNAP).</span>
@@ -516,9 +624,9 @@ export default function PlanejamentoConjuntos() {
               <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar escola..." className={`${inputCls} pl-9`} />
             </div>
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg w-fit flex-wrap">
-              {(['TODAS', 'DEFICIT', 'SOBRA', 'EQUILIBRADA', 'SEM_RESPOSTA'] as FiltroSituacao[]).map(f => (
+              {(['TODAS', 'DEFICIT', 'SOBRA', 'EQUILIBRADA', 'AGUARDANDO_URE', 'SEM_RESPOSTA', 'SEM_TURMAS'] as FiltroSituacao[]).map(f => (
                 <button key={f} onClick={() => setFiltro(f)} className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${filtro === f ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
-                  {f === 'TODAS' ? 'Todas' : SITUACAO_INFO[f].label}
+                  {f === 'TODAS' ? 'Todas' : f === 'SEM_TURMAS' ? 'Sem turmas (URE)' : SITUACAO_INFO[f].label}
                 </button>
               ))}
             </div>
@@ -528,8 +636,8 @@ export default function PlanejamentoConjuntos() {
               <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="text-left p-3">Escola</th>
-                  <th className="text-left p-3">Maior turno</th>
-                  <th className="text-right p-3">Prontos</th>
+                  <th className="text-left p-3">Maior turno <span className="normal-case font-normal">(URE)</span></th>
+                  <th className="text-right p-3">Prontos <span className="normal-case font-normal">(escola)</span></th>
                   <th className="text-right p-3">Necessidade</th>
                   <th className="text-right p-3">Saldo inicial</th>
                   <th className="text-right p-3">Remanej.</th>
@@ -543,26 +651,34 @@ export default function PlanejamentoConjuntos() {
                   <tr key={s.escola.id} className="border-t border-slate-100 hover:bg-slate-50/60">
                     <td className="p-3">
                       <div className="font-semibold text-slate-700">{s.escola.name}</div>
-                      {s.resposta && <div className="text-[11px] text-slate-400">Atualizado em {fmtData(s.resposta.updated_at)}{s.resposta.observacoes ? ` · ${s.resposta.observacoes}` : ''}</div>}
+                      {s.escolaRespondeu && <div className="text-[11px] text-slate-400">Escola atualizou em {fmtData(s.resposta?.prontos_atualizado_em || s.resposta?.updated_at)}{s.resposta?.observacoes ? ` · ${s.resposta.observacoes}` : ''}</div>}
                       {s.escola.latitude == null && <div className="text-[11px] text-amber-600">sem coordenadas — fica por último nas sugestões</div>}
                     </td>
-                    <td className="p-3 text-slate-600 whitespace-nowrap">{s.resposta ? <>{s.resposta.turmas_maior_turno} turmas · {TURNO_LABEL[s.resposta.maior_turno]}</> : '—'}</td>
-                    <td className="p-3 text-right font-semibold text-slate-700">
-                      {s.resposta ? fmt(s.prontos) : '—'}
-                      {!!s.resposta?.conjuntos_em_reforma && <div className="text-[11px] font-normal text-amber-600 whitespace-nowrap" title="Separados para reforma — não entram no saldo">+{fmt(s.resposta.conjuntos_em_reforma)} em reforma</div>}
+                    <td className="p-3 text-slate-600 whitespace-nowrap">
+                      {s.ureRespondeu ? <>{s.resposta!.turmas_maior_turno} turmas · {s.resposta!.maior_turno ? TURNO_LABEL[s.resposta!.maior_turno] : ''}</>
+                        : isAdmin ? <button onClick={() => abrirFormUre(s.escola.id)} className="text-xs font-bold text-violet-700 hover:underline">Informar turmas</button>
+                        : <span className="text-slate-300">—</span>}
                     </td>
-                    <td className="p-3 text-right text-slate-600">{s.resposta ? fmt(s.necessidade) : '—'}</td>
-                    <td className="p-3 text-right text-slate-600">{s.resposta ? fmtSaldo(s.saldo) : '—'}</td>
+                    <td className="p-3 text-right font-semibold text-slate-700">
+                      {s.escolaRespondeu ? fmt(s.prontos) : <span className="text-slate-300">—</span>}
+                      {statusFunap === 'ok' && formatarItensReforma(reforma.get(s.escola.id)) && (
+                        <div className="text-[11px] font-normal text-amber-600 whitespace-nowrap" title="Separados para reforma no levantamento da FUNAP — não entram no saldo">
+                          FUNAP: {formatarItensReforma(reforma.get(s.escola.id))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="p-3 text-right text-slate-600">{s.ureRespondeu ? fmt(s.necessidade) : '—'}</td>
+                    <td className="p-3 text-right text-slate-600">{s.completa ? fmtSaldo(s.saldo) : '—'}</td>
                     <td className="p-3 text-right text-xs whitespace-nowrap">
                       {s.enviados > 0 && <div className="text-amber-700">−{fmt(s.enviados)} env.</div>}
                       {s.recebidos > 0 && <div className="text-blue-700">+{fmt(s.recebidos)} rec.</div>}
                       {!s.enviados && !s.recebidos && <span className="text-slate-300">—</span>}
                     </td>
-                    <td className={`p-3 text-right font-black ${s.saldoProjetado < 0 ? 'text-red-600' : s.saldoProjetado > 0 ? 'text-emerald-600' : 'text-blue-600'}`}>{s.resposta ? fmtSaldo(s.saldoProjetado) : '—'}</td>
+                    <td className={`p-3 text-right font-black ${s.saldoProjetado < 0 ? 'text-red-600' : s.saldoProjetado > 0 ? 'text-emerald-600' : 'text-blue-600'}`}>{s.completa ? fmtSaldo(s.saldoProjetado) : '—'}</td>
                     <td className="p-3"><Badge cls={SITUACAO_INFO[s.situacao].cls}>{SITUACAO_INFO[s.situacao].label}</Badge></td>
                     {isAdmin && (
                       <td className="p-3 text-right">
-                        <button onClick={() => abrirForm(s.escola.id)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" title={s.resposta ? 'Editar resposta' : 'Preencher pela escola'}><Pencil size={15} /></button>
+                        <button onClick={() => abrirFormUre(s.escola.id)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" title="Informar/editar maior turno e turmas"><Pencil size={15} /></button>
                       </td>
                     )}
                   </tr>
