@@ -25,6 +25,16 @@ describe('planejamentoConjuntos', () => {
     expect(s.situacao).toBe('SOBRA');
   });
 
+  it('usa a capacidade por turma definida pela URE (padrão 39)', () => {
+    const saldos = calcularSaldos(
+      [escola('a', 0, 0), escola('b', 0, 0.01)],
+      [{ ...resp('a', 300, 10), conjuntos_por_turma: 30 }, { ...resp('b', 300, 10), conjuntos_por_turma: null }],
+      [],
+    );
+    expect(saldos[0]).toMatchObject({ porTurma: 30, necessidade: 300, situacao: 'EQUILIBRADA' });
+    expect(saldos[1]).toMatchObject({ porTurma: 39, necessidade: 390 });
+  });
+
   it('só entra no saldo quando escola (prontos) e URE (turmas) responderam', () => {
     const saldos = calcularSaldos(
       [escola('a', 0, 0), escola('b', 0, 0.01), escola('c', 0, 0.02)],

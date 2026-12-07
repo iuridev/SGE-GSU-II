@@ -9,7 +9,7 @@ import {
   CheckCircle2, Clock, Info, Plus,
 } from 'lucide-react';
 import {
-  CONJUNTOS_POR_TURMA, TURNOS, TURNO_LABEL, anoPlanejamentoPadrao, necessidadeConjuntos,
+  CONJUNTOS_POR_TURMA, TURNOS, TURNO_LABEL, anoPlanejamentoPadrao, necessidadeConjuntos, conjuntosPorTurma,
   calcularSaldos, resumoRede, sugerirRemanejamentos, doadorasProximas, formatarKm,
   itensEmReformaPorEscola, formatarItensReforma,
   type EscolaBase, type RespostaConjuntos, type Remanejamento, type SaldoEscola, type Situacao,
@@ -53,7 +53,7 @@ const fmtData = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
 // A escola responde prontos + observação; a URE responde turno + turmas.
 type FormResposta =
   | { modo: 'escola'; school_id: string; conjuntos_prontos: string; observacoes: string }
-  | { modo: 'ure'; school_id: string; maior_turno: Turno | ''; turmas_maior_turno: string };
+  | { modo: 'ure'; school_id: string; maior_turno: Turno | ''; turmas_maior_turno: string; conjuntos_por_turma: string };
 
 type Aba = 'escolas' | 'remanejamento';
 /** SEM_TURMAS: escolas cujo turno/turmas a URE ainda não informou. */
@@ -201,6 +201,7 @@ export default function PlanejamentoConjuntos() {
       school_id: schoolId,
       maior_turno: r?.maior_turno || '',
       turmas_maior_turno: r?.turmas_maior_turno != null ? String(r.turmas_maior_turno) : '',
+      conjuntos_por_turma: String(conjuntosPorTurma(r?.conjuntos_por_turma)),
     });
   };
 
@@ -226,7 +227,10 @@ export default function PlanejamentoConjuntos() {
       const turmas = Number(form.turmas_maior_turno);
       if (!form.maior_turno) return void toast.error('Selecione o maior turno da escola.');
       if (form.turmas_maior_turno === '' || !Number.isInteger(turmas) || turmas < 0) return void toast.error('Informe a quantidade de turmas do maior turno (número inteiro).');
-      parte = { maior_turno: form.maior_turno, turmas_maior_turno: turmas };
+      const porTurma = Number(form.conjuntos_por_turma);
+      if (form.conjuntos_por_turma === '' || !Number.isInteger(porTurma) || porTurma < 1 || porTurma > 200) return void toast.error('Informe os conjuntos por turma (número inteiro entre 1 e 200).');
+      // Padrão é gravado como nulo: se o padrão mudar no futuro, a escola acompanha.
+      parte = { maior_turno: form.maior_turno, turmas_maior_turno: turmas, conjuntos_por_turma: porTurma === CONJUNTOS_POR_TURMA ? null : porTurma };
     }
     setSalvando('form');
     const { error } = await db.from('planejamento_conjuntos').upsert({
@@ -340,14 +344,14 @@ export default function PlanejamentoConjuntos() {
   };
 
   const exportarCsv = () => {
-    const cab = ['Escola', 'Situação', 'Conjuntos prontos (escola)', 'Carteiras em reforma (FUNAP)', 'Cadeiras em reforma (FUNAP)', 'Maior turno (URE)', 'Turmas (URE)', 'Necessidade', 'Saldo inicial', 'Enviados', 'Recebidos', 'Saldo projetado', 'Escola atualizou em', 'URE atualizou em', 'Observações da escola'];
+    const cab = ['Escola', 'Situação', 'Conjuntos prontos (escola)', 'Carteiras em reforma (FUNAP)', 'Cadeiras em reforma (FUNAP)', 'Maior turno (URE)', 'Turmas (URE)', 'Conjuntos por turma (URE)', 'Necessidade', 'Saldo inicial', 'Enviados', 'Recebidos', 'Saldo projetado', 'Escola atualizou em', 'URE atualizou em', 'Observações da escola'];
     const linhas = saldosFiltrados.map(s => {
       const rf = reforma.get(s.escola.id);
       return [
         s.escola.name, SITUACAO_INFO[s.situacao].label,
         s.escolaRespondeu ? s.prontos : '',
         statusFunap === 'ok' ? rf?.carteiras ?? 0 : '', statusFunap === 'ok' ? rf?.cadeiras ?? 0 : '',
-        s.resposta?.maior_turno ? TURNO_LABEL[s.resposta.maior_turno] : '', s.resposta?.turmas_maior_turno ?? '',
+        s.resposta?.maior_turno ? TURNO_LABEL[s.resposta.maior_turno] : '', s.resposta?.turmas_maior_turno ?? '', s.porTurma,
         s.ureRespondeu ? s.necessidade : '', s.completa ? s.saldo : '', s.enviados, s.recebidos,
         s.completa ? s.saldoProjetado : '',
         s.escolaRespondeu ? fmtData(s.resposta?.prontos_atualizado_em || s.resposta?.updated_at) : '',
@@ -377,7 +381,7 @@ export default function PlanejamentoConjuntos() {
           Planejamento de Conjuntos de Alunos
         </h1>
         <p className="text-slate-500 text-sm mt-1">
-          1 conjunto = 1 cadeira + 1 carteira · {CONJUNTOS_POR_TURMA} conjuntos por turma do maior turno
+          1 conjunto = 1 cadeira + 1 carteira · {CONJUNTOS_POR_TURMA} conjuntos por turma do maior turno (padrão; a URE ajusta por escola)
         </p>
       </div>
       <div className="flex gap-2 flex-wrap items-center">
@@ -478,13 +482,26 @@ export default function PlanejamentoConjuntos() {
               <span className="text-xs font-bold text-slate-600">Quantidade de turmas nesse turno</span>
               <input type="number" min={0} step={1} className={`${inputCls} mt-1`} value={form.turmas_maior_turno} onChange={e => setForm({ ...form, turmas_maior_turno: e.target.value })} placeholder="Ex.: 12" />
             </label>
+            <label className="block">
+              <span className="text-xs font-bold text-slate-600">Conjuntos por turma</span>
+              <div className="flex gap-2 mt-1">
+                <input type="number" min={1} max={200} step={1} className={inputCls} value={form.conjuntos_por_turma} onChange={e => setForm({ ...form, conjuntos_por_turma: e.target.value })} />
+                {form.conjuntos_por_turma !== String(CONJUNTOS_POR_TURMA) && (
+                  <button type="button" onClick={() => setForm({ ...form, conjuntos_por_turma: String(CONJUNTOS_POR_TURMA) })} className="px-3 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap">
+                    Voltar ao padrão ({CONJUNTOS_POR_TURMA})
+                  </button>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-400">Padrão {CONJUNTOS_POR_TURMA}. Ajuste quando a capacidade física das salas da escola for diferente.</span>
+            </label>
             {form.turmas_maior_turno !== '' && (() => {
-              const nec = necessidadeConjuntos(Number(form.turmas_maior_turno));
+              const porTurmaForm = conjuntosPorTurma(Number(form.conjuntos_por_turma));
+              const nec = necessidadeConjuntos(Number(form.turmas_maior_turno), porTurmaForm);
               const prontos = respostaDoForm?.conjuntos_prontos;
               const saldo = prontos == null ? null : prontos - nec;
               return (
                 <div className={`rounded-xl p-3 text-sm border ${saldo == null ? 'bg-slate-50 border-slate-200 text-slate-700' : saldo < 0 ? 'bg-red-50 border-red-200 text-red-800' : saldo > 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-blue-50 border-blue-200 text-blue-800'}`}>
-                  Necessidade: <b>{fmt(nec)}</b> conjuntos ({form.turmas_maior_turno} turmas × {CONJUNTOS_POR_TURMA}) ·{' '}
+                  Necessidade: <b>{fmt(nec)}</b> conjuntos ({form.turmas_maior_turno} turmas × {porTurmaForm}) ·{' '}
                   {saldo == null ? <>a escola ainda não informou os prontos</>
                     : saldo < 0 ? <>escola tem {fmt(prontos!)} prontos — faltam <b>{fmt(-saldo)}</b></>
                     : saldo > 0 ? <>escola tem {fmt(prontos!)} prontos — sobram <b>{fmt(saldo)}</b></>
@@ -547,7 +564,7 @@ export default function PlanejamentoConjuntos() {
                 <Kpi titulo="Em reforma (FUNAP)" valor={statusFunap === 'ok' ? (formatarItensReforma(reforma.get(meu.escola.id)) || '0') : '…'}
                   sub={statusFunap === 'erro' ? 'não foi possível consultar' : 'não contam no saldo'} cor="text-amber-600" />
                 <Kpi titulo="Maior turno" valor={meu.ureRespondeu ? String(meu.resposta!.turmas_maior_turno) : '—'}
-                  sub={meu.ureRespondeu ? `turmas · ${meu.resposta!.maior_turno ? TURNO_LABEL[meu.resposta!.maior_turno] : ''} · informado pela URE` : 'aguardando a URE informar'} cor="text-slate-800" />
+                  sub={meu.ureRespondeu ? `turmas · ${meu.resposta!.maior_turno ? TURNO_LABEL[meu.resposta!.maior_turno] : ''} · ${meu.porTurma} por turma · informado pela URE` : 'aguardando a URE informar'} cor="text-slate-800" />
                 <Kpi titulo="Saldo" valor={meu.completa ? fmtSaldo(meu.saldoProjetado) : '—'}
                   sub={meu.completa ? `necessidade ${fmt(meu.necessidade)}${meu.enviados || meu.recebidos ? ' · após remanejamentos' : ''}` : 'depende das duas respostas'}
                   cor={!meu.completa ? 'text-slate-400' : meu.saldoProjetado < 0 ? 'text-red-600' : meu.saldoProjetado > 0 ? 'text-emerald-600' : 'text-blue-600'} />
@@ -655,7 +672,10 @@ export default function PlanejamentoConjuntos() {
                       {s.escola.latitude == null && <div className="text-[11px] text-amber-600">sem coordenadas — fica por último nas sugestões</div>}
                     </td>
                     <td className="p-3 text-slate-600 whitespace-nowrap">
-                      {s.ureRespondeu ? <>{s.resposta!.turmas_maior_turno} turmas · {s.resposta!.maior_turno ? TURNO_LABEL[s.resposta!.maior_turno] : ''}</>
+                      {s.ureRespondeu ? <>
+                          {s.resposta!.turmas_maior_turno} turmas · {s.resposta!.maior_turno ? TURNO_LABEL[s.resposta!.maior_turno] : ''}
+                          {s.porTurma !== CONJUNTOS_POR_TURMA && <div className="text-[11px] font-semibold text-violet-700" title="Capacidade por turma definida pela URE">{s.porTurma} conj./turma</div>}
+                        </>
                         : isAdmin ? <button onClick={() => abrirFormUre(s.escola.id)} className="text-xs font-bold text-violet-700 hover:underline">Informar turmas</button>
                         : <span className="text-slate-300">—</span>}
                     </td>
