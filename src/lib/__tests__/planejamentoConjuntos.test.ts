@@ -1,15 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import {
   calcularSaldos, sugerirRemanejamentos, resumoRede, distanciaKm, anoPlanejamentoPadrao,
-  doadorasProximas, type EscolaBase, type RespostaConjuntos, type Remanejamento,
+  doadorasProximas, itensEmReformaPorEscola, type EscolaBase, type RespostaConjuntos, type Remanejamento,
 } from '../planejamentoConjuntos';
 
 const escola = (id: string, latitude: number | null, longitude: number | null): EscolaBase =>
   ({ id, name: `Escola ${id}`, latitude, longitude });
 
-const resp = (school_id: string, prontos: number, turmas: number, emReforma = 0): RespostaConjuntos => ({
-  id: `r-${school_id}`, ano: 2027, school_id, conjuntos_prontos: prontos, conjuntos_em_reforma: emReforma,
-  maior_turno: 'MANHA', turmas_maior_turno: turmas, observacoes: null, updated_at: '',
+const resp = (school_id: string, prontos: number | null, turmas: number | null): RespostaConjuntos => ({
+  id: `r-${school_id}`, ano: 2027, school_id, conjuntos_prontos: prontos,
+  maior_turno: turmas == null ? null : 'MANHA', turmas_maior_turno: turmas, observacoes: null, updated_at: '',
 });
 
 const reman = (o: string, d: string, quantidade: number, status: Remanejamento['status'] = 'AUTORIZADO'): Remanejamento => ({
@@ -25,15 +25,33 @@ describe('planejamentoConjuntos', () => {
     expect(s.situacao).toBe('SOBRA');
   });
 
-  it('conjuntos em reforma não entram no saldo nem nas sugestões', () => {
+  it('só entra no saldo quando escola (prontos) e URE (turmas) responderam', () => {
     const saldos = calcularSaldos(
-      [escola('a', 0, 0), escola('b', 0, 0.01)],
-      [resp('a', 390, 10, 80), resp('b', 350, 10)],
+      [escola('a', 0, 0), escola('b', 0, 0.01), escola('c', 0, 0.02)],
+      [resp('a', 900, null), resp('b', null, 10), resp('c', 300, 10)],
       [],
     );
-    expect(saldos[0].saldo).toBe(0);
+    expect(saldos.map(s => s.situacao)).toEqual(['AGUARDANDO_URE', 'SEM_RESPOSTA', 'DEFICIT']);
+    // 'a' tem muitos prontos mas, sem turmas, não pode doar.
     expect(sugerirRemanejamentos(saldos)).toEqual([]);
-    expect(resumoRede(saldos).emReforma).toBe(80);
+    expect(resumoRede(saldos)).toMatchObject({ responderam: 2, turmasInformadas: 2, completas: 1, deficitTotal: 90 });
+  });
+
+  it('itens em reforma: ciclo FUNAP mais recente menos o que já voltou reformado', () => {
+    const m = itensEmReformaPorEscola(
+      [
+        { id: 'r1', escola_id: 'a', ciclo: '1', cja05_carteiras: '50', cja05_cadeiras: '50' },
+        { id: 'r2', escola_id: 'a', ciclo: '2', cja05_carteiras: '20', cja05_cadeiras: '10', cja06_carteiras: '5', cja06_cadeiras: '' },
+        { id: 'r3', escola_id: 'b', ciclo: '', cja06_carteiras: '8', cja06_cadeiras: '8' },
+      ],
+      [
+        { resposta_id: 'r2', atendimento: 'ATENDIDA', recebimento_data: '2026-12-01', atend_cja05_carteiras: '10', atend_cja05_cadeiras: '4' },
+        { resposta_id: 'r2', atendimento: 'ATENDIDA', recebimento_data: '', atend_cja05_carteiras: '15' },
+        { resposta_id: 'r3', atendimento: 'NAO_ATENDIDA', recebimento_data: '2026-12-01', atend_cja06_carteiras: '8' },
+      ],
+    );
+    expect(m.get('a')).toEqual({ carteiras: 15, cadeiras: 6, ciclo: 2 });
+    expect(m.get('b')).toEqual({ carteiras: 8, cadeiras: 8, ciclo: 1 });
   });
 
   it('marca escola sem resposta e não a usa nas sugestões', () => {
