@@ -6,7 +6,9 @@
 // escola informa os conjuntos prontos para uso. Os itens separados para
 // reforma vêm do levantamento da FUNAP (só informativo, fora do saldo).
 //
-// Necessidade da escola = turmas do maior turno × CONJUNTOS_POR_TURMA.
+// Necessidade da escola = turmas do maior turno × conjuntos por turma
+// (padrão CONJUNTOS_POR_TURMA; a URE pode definir outro por escola conforme a
+// capacidade física das salas).
 // Saldo = conjuntos prontos − necessidade (> 0 sobra, < 0 déficit).
 // Saldo projetado = saldo − enviados + recebidos (remanejamentos autorizados
 // ou concluídos; cancelados não contam).
@@ -46,6 +48,8 @@ export interface RespostaConjuntos {
   maior_turno: Turno | null;
   /** Informado pela URE. null = não informado. */
   turmas_maior_turno: number | null;
+  /** Definido pela URE (capacidade das salas). null/ausente = padrão CONJUNTOS_POR_TURMA. */
+  conjuntos_por_turma?: number | null;
   /** Observação da escola. */
   observacoes: string | null;
   updated_at: string;
@@ -83,6 +87,8 @@ export interface SaldoEscola {
   /** As duas partes responderam: entra no saldo e nas sugestões. */
   completa: boolean;
   prontos: number;
+  /** Conjuntos por turma usados no cálculo (padrão ou definido pela URE). */
+  porTurma: number;
   necessidade: number;
   /** prontos − necessidade, antes de qualquer remanejamento. */
   saldo: number;
@@ -105,8 +111,14 @@ export function anoPlanejamentoPadrao(hoje: Date = new Date()): number {
   return hoje.getMonth() >= 7 ? hoje.getFullYear() + 1 : hoje.getFullYear();
 }
 
-export function necessidadeConjuntos(turmas: number): number {
-  return Math.max(0, Math.floor(turmas || 0)) * CONJUNTOS_POR_TURMA;
+/** Conjuntos por turma da escola: o valor da URE se válido, senão o padrão. */
+export function conjuntosPorTurma(valor: number | null | undefined): number {
+  const n = Math.floor(Number(valor));
+  return Number.isFinite(n) && n > 0 ? n : CONJUNTOS_POR_TURMA;
+}
+
+export function necessidadeConjuntos(turmas: number, porTurma?: number | null): number {
+  return Math.max(0, Math.floor(turmas || 0)) * conjuntosPorTurma(porTurma);
 }
 
 /** Distância em linha reta (km) entre duas coordenadas — fórmula de Haversine. */
@@ -150,13 +162,14 @@ export function calcularSaldos(
     const ureRespondeu = resposta?.turmas_maior_turno != null;
     const completa = escolaRespondeu && ureRespondeu;
     const prontos = resposta?.conjuntos_prontos ?? 0;
-    const necessidade = ureRespondeu ? necessidadeConjuntos(resposta!.turmas_maior_turno!) : 0;
+    const porTurma = conjuntosPorTurma(resposta?.conjuntos_por_turma);
+    const necessidade = ureRespondeu ? necessidadeConjuntos(resposta!.turmas_maior_turno!, porTurma) : 0;
     const saldo = completa ? prontos - necessidade : 0;
     const env = enviados.get(escola.id) || 0;
     const rec = recebidos.get(escola.id) || 0;
     const saldoProjetado = saldo - env + rec;
     return {
-      escola, resposta, escolaRespondeu, ureRespondeu, completa, prontos, necessidade, saldo,
+      escola, resposta, escolaRespondeu, ureRespondeu, completa, prontos, porTurma, necessidade, saldo,
       enviados: env, recebidos: rec, saldoProjetado,
       situacao: situacaoDoSaldo(saldoProjetado, escolaRespondeu, ureRespondeu),
     };
