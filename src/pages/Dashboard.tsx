@@ -12,6 +12,7 @@ import { WaterTruckModal } from '../components/WaterTruckModal';
 import { PowerOutageModal } from '../components/PowerOutageModal';
 import { resolveViewRole, isReadOnlyRole } from '../lib/roles';
 import { fetchObrasSheet, normalizeStatus } from '../lib/obrasSheet';
+import { ResumoEscola } from '../components/ResumoEscola';
 
 const LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
 const LEAFLET_JS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
@@ -65,6 +66,9 @@ interface SchoolInfo {
   teacher_count: number | null;
   room_count: number | null;
 }
+
+// Status finais de internal_tickets (o atual é CONCLUIDO, sem acento; os demais são legado).
+const TICKET_FECHADO = ['CONCLUIDO', 'CONCLUÍDO', 'RESOLVIDO', 'FECHADO'];
 
 const MONTHS_SHORT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
@@ -494,13 +498,13 @@ export function Dashboard({ onNavigate }: DashboardProps) {
 
         if (role === 'regional_admin' || role === 'dirigente') {
           const { data: tickets } = await (supabase as any).from('internal_tickets').select('status');
-          openTicketsCount = (tickets || []).filter((t: any) => !['RESOLVIDO', 'FECHADO', 'CONCLUÍDO'].includes(t.status)).length;
+          openTicketsCount = (tickets || []).filter((t: any) => !TICKET_FECHADO.includes(t.status)).length;
         } else if (role === 'supervisor' && supervisorIds.length > 0) {
           const { data: tickets } = await (supabase as any).from('internal_tickets').select('status').in('school_id', supervisorIds);
-          openTicketsCount = (tickets || []).filter((t: any) => !['RESOLVIDO', 'FECHADO', 'CONCLUÍDO'].includes(t.status)).length;
+          openTicketsCount = (tickets || []).filter((t: any) => !TICKET_FECHADO.includes(t.status)).length;
         } else if (sId) {
           const { data: tickets } = await (supabase as any).from('internal_tickets').select('status').eq('school_id', sId);
-          openTicketsCount = (tickets || []).filter((t: any) => !['RESOLVIDO', 'FECHADO', 'CONCLUÍDO'].includes(t.status)).length;
+          openTicketsCount = (tickets || []).filter((t: any) => !TICKET_FECHADO.includes(t.status)).length;
         }
       } catch { /* sheet may be unreachable or tables may not exist yet */ }
 
@@ -702,136 +706,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
         </button>
       </div>
 
-      {/* ── CARD ESCOLA (school_manager) — informações principais cadastradas ── */}
-      {isSchoolManager && schoolName && (
-        <div className="relative overflow-hidden rounded-3xl border border-indigo-100 shadow-sm bg-gradient-to-br from-indigo-50 via-white to-blue-50/60">
-          <div className="absolute -top-12 -right-12 w-64 h-64 bg-indigo-200/25 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -bottom-16 -left-10 w-48 h-48 bg-blue-200/20 rounded-full blur-3xl pointer-events-none" />
-
-          <div className="relative p-6 sm:p-7">
-            <div className="flex flex-col lg:flex-row lg:items-start gap-6">
-
-              {/* Identidade da escola */}
-              <div className="flex items-start gap-4 flex-1 min-w-0">
-                <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-200 shrink-0">
-                  <Building2 size={26} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-bold text-indigo-400 uppercase tracking-widest mb-1">Sua Unidade Escolar</p>
-                  <h2 className="text-xl sm:text-2xl font-black text-slate-800 leading-tight uppercase tracking-tight">{schoolName}</h2>
-                  {schoolInfo?.director_name && (
-                    <p className="text-xs font-semibold text-slate-500 mt-1.5 flex items-center gap-1.5">
-                      <UserIcon size={12} className="text-slate-400 shrink-0" /> {schoolInfo.director_name}
-                    </p>
-                  )}
-
-                  <div className={`inline-flex items-center gap-1.5 mt-3 px-3 py-1.5 rounded-xl border ${schoolInfo?.property_registration ? 'bg-orange-50 border-orange-200 text-orange-700' : 'bg-red-50 border-red-200 text-red-600'}`}>
-                    <Hash size={13} className="shrink-0" />
-                    <span className="text-[11px] font-black uppercase tracking-wide">
-                      Matrícula Imobiliária: {schoolInfo?.property_registration || 'Não cadastrada'}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5 mt-3">
-                    {schoolInfo?.cie_code && <InfoBadge label={`CIE ${schoolInfo.cie_code}`} color="slate" />}
-                    {schoolInfo?.fde_code && <InfoBadge label={`FDE ${schoolInfo.fde_code}`} color="blue" />}
-                    {schoolInfo?.sgi_code && <InfoBadge label={`SGI ${schoolInfo.sgi_code}`} color="emerald" />}
-                    {schoolInfo?.ua_code && <InfoBadge label={`UA ${schoolInfo.ua_code}`} color="purple" />}
-                  </div>
-                </div>
-              </div>
-
-              {/* Contato e localização */}
-              <div className="flex-1 min-w-0 space-y-2 lg:border-l lg:border-indigo-100 lg:pl-6">
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Contato & Localização</p>
-                <div className="flex items-start gap-2 text-xs font-semibold text-slate-600">
-                  <MapPin size={13} className="text-slate-400 mt-0.5 shrink-0" />
-                  <span className="leading-relaxed">{schoolInfo?.address || 'Endereço não cadastrado'}</span>
-                </div>
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                  <Phone size={13} className="text-slate-400 shrink-0" />
-                  <span>{schoolInfo?.phone || 'Telefone não cadastrado'}</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {(schoolInfo?.periods || []).map(p => <InfoBadge key={p} label={p} color="orange" />)}
-                  {schoolInfo?.has_elevator && <InfoBadge label="Elevador" color="indigo" />}
-                </div>
-              </div>
-
-              {/* Códigos de utilidades */}
-              <div className="flex sm:flex-row lg:flex-col gap-3 lg:w-44 shrink-0">
-                <div className="flex-1 bg-white/80 rounded-2xl border border-slate-100 p-3 text-center shadow-sm">
-                  <p className="text-[9px] font-bold text-blue-400 uppercase tracking-widest mb-0.5">SABESP</p>
-                  <p className="text-sm font-black text-slate-700 truncate">{sabespCode}</p>
-                </div>
-                <div className="flex-1 bg-white/80 rounded-2xl border border-slate-100 p-3 text-center shadow-sm">
-                  <p className="text-[9px] font-bold text-amber-500 uppercase tracking-widest mb-0.5">EDP</p>
-                  <p className="text-sm font-black text-slate-700 truncate">{edpCode}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Indicadores rápidos da unidade */}
-            {schoolInfo && (schoolInfo.student_count || schoolInfo.teacher_count || schoolInfo.room_count) && (
-              <div className="grid grid-cols-3 gap-3 mt-5 pt-5 border-t border-indigo-100/70">
-                <MiniStat icon={<GraduationCap size={15} />} label="Alunos" value={schoolInfo.student_count} />
-                <MiniStat icon={<Users size={15} />} label="Professores" value={schoolInfo.teacher_count} />
-                <MiniStat icon={<DoorOpen size={15} />} label="Salas" value={schoolInfo.room_count} />
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ── BANNER DE BOAS-VINDAS ── */}
-      {showWelcomeBanner && (
-        <div className="bg-gradient-to-r from-slate-50 to-blue-50 border border-slate-200/70 p-4 rounded-2xl flex items-start justify-between gap-4 shadow-sm">
-          <div className="flex items-start gap-3">
-            <div className="p-2 bg-blue-100/60 rounded-xl text-blue-600 shrink-0">
-              <Info size={18} />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-800">Sistema de Gestão SGE-GSU-II</h3>
-              <p className="text-xs text-slate-500 font-medium mt-0.5 leading-relaxed max-w-3xl">
-                Centro de controle integrado para monitoramento da rede, métricas de consumo, acionamento de serviços de emergência e gestão patrimonial.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => setShowWelcomeBanner(false)}
-            className="p-1.5 hover:bg-slate-200/60 rounded-lg text-slate-400 hover:text-slate-600 transition-colors shrink-0"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
-
-      {/* ── FILTRO SUPERVISOR ── */}
-      {userRole === 'supervisor' && supervisorSchoolsList.length > 0 && (
-        <div className="bg-gradient-to-r from-orange-50 to-white border border-orange-100/60 p-5 rounded-2xl flex flex-col md:flex-row md:items-center gap-4 justify-between shadow-sm">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-orange-100/50 rounded-xl text-orange-600 border border-orange-200/50">
-              <Building2 size={22} />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-800">Painel de Supervisão</h3>
-              <p className="text-sm text-slate-500 font-medium">Filtre por unidade ou veja o resumo geral</p>
-            </div>
-          </div>
-          <select
-            className="w-full md:w-auto min-w-[300px] bg-white border border-slate-200 text-slate-700 text-sm font-semibold rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-orange-400 focus:border-transparent shadow-sm cursor-pointer"
-            value={selectedSupervisorSchool}
-            onChange={(e) => handleSupervisorFilterChange(e.target.value)}
-          >
-            <option value="all">📊 Resumo Geral ({supervisorSchoolsList.length} escolas)</option>
-            {supervisorSchoolsList.map(school => (
-              <option key={school.id} value={school.id}>🏫 {school.name}</option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {/* ── COMUNICADOS ── */}
+      {/* ── COMUNICADOS ── logo abaixo das emergências, sempre em destaque ── */}
       {(loadingComunicados || comunicados.length > 0 || userRole === 'regional_admin') && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
@@ -985,6 +860,148 @@ export function Dashboard({ onNavigate }: DashboardProps) {
         </div>
       )}
 
+      {/* ── CARD ESCOLA (school_manager) — informações principais cadastradas ── */}
+      {isSchoolManager && schoolName && (
+        <div className="relative overflow-hidden rounded-3xl border border-indigo-100 shadow-sm bg-gradient-to-br from-indigo-50 via-white to-blue-50/60">
+          <div className="absolute -top-12 -right-12 w-64 h-64 bg-indigo-200/25 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -bottom-16 -left-10 w-48 h-48 bg-blue-200/20 rounded-full blur-3xl pointer-events-none" />
+
+          <div className="relative p-6 sm:p-7">
+            <div className="flex flex-col lg:flex-row lg:items-start gap-6">
+
+              {/* Identidade da escola */}
+              <div className="flex items-start gap-4 flex-1 min-w-0">
+                <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-200 shrink-0">
+                  <Building2 size={26} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-bold text-indigo-400 uppercase tracking-widest mb-1">Sua Unidade Escolar</p>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-800 leading-tight uppercase tracking-tight">{schoolName}</h2>
+                  {schoolInfo?.director_name && (
+                    <p className="text-xs font-semibold text-slate-500 mt-1.5 flex items-center gap-1.5">
+                      <UserIcon size={12} className="text-slate-400 shrink-0" /> {schoolInfo.director_name}
+                    </p>
+                  )}
+
+                  <div className={`inline-flex items-center gap-1.5 mt-3 px-3 py-1.5 rounded-xl border ${schoolInfo?.property_registration ? 'bg-orange-50 border-orange-200 text-orange-700' : 'bg-red-50 border-red-200 text-red-600'}`}>
+                    <Hash size={13} className="shrink-0" />
+                    <span className="text-[11px] font-black uppercase tracking-wide">
+                      Matrícula Imobiliária: {schoolInfo?.property_registration || 'Não cadastrada'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 mt-3">
+                    {schoolInfo?.cie_code && <InfoBadge label={`CIE ${schoolInfo.cie_code}`} color="slate" />}
+                    {schoolInfo?.fde_code && <InfoBadge label={`FDE ${schoolInfo.fde_code}`} color="blue" />}
+                    {schoolInfo?.sgi_code && <InfoBadge label={`SGI ${schoolInfo.sgi_code}`} color="emerald" />}
+                    {schoolInfo?.ua_code && <InfoBadge label={`UA ${schoolInfo.ua_code}`} color="purple" />}
+                  </div>
+                </div>
+              </div>
+
+              {/* Contato e localização */}
+              <div className="flex-1 min-w-0 space-y-2 lg:border-l lg:border-indigo-100 lg:pl-6">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Contato & Localização</p>
+                <div className="flex items-start gap-2 text-xs font-semibold text-slate-600">
+                  <MapPin size={13} className="text-slate-400 mt-0.5 shrink-0" />
+                  <span className="leading-relaxed">{schoolInfo?.address || 'Endereço não cadastrado'}</span>
+                </div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                  <Phone size={13} className="text-slate-400 shrink-0" />
+                  <span>{schoolInfo?.phone || 'Telefone não cadastrado'}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {(schoolInfo?.periods || []).map(p => <InfoBadge key={p} label={p} color="orange" />)}
+                  {schoolInfo?.has_elevator && <InfoBadge label="Elevador" color="indigo" />}
+                </div>
+              </div>
+
+              {/* Códigos de utilidades */}
+              <div className="flex sm:flex-row lg:flex-col gap-3 lg:w-44 shrink-0">
+                <div className="flex-1 bg-white/80 rounded-2xl border border-slate-100 p-3 text-center shadow-sm">
+                  <p className="text-[9px] font-bold text-blue-400 uppercase tracking-widest mb-0.5">SABESP</p>
+                  <p className="text-sm font-black text-slate-700 truncate">{sabespCode}</p>
+                </div>
+                <div className="flex-1 bg-white/80 rounded-2xl border border-slate-100 p-3 text-center shadow-sm">
+                  <p className="text-[9px] font-bold text-amber-500 uppercase tracking-widest mb-0.5">EDP</p>
+                  <p className="text-sm font-black text-slate-700 truncate">{edpCode}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Indicadores rápidos da unidade */}
+            {schoolInfo && (schoolInfo.student_count || schoolInfo.teacher_count || schoolInfo.room_count) && (
+              <div className="grid grid-cols-3 gap-3 mt-5 pt-5 border-t border-indigo-100/70">
+                <MiniStat icon={<GraduationCap size={15} />} label="Alunos" value={schoolInfo.student_count} />
+                <MiniStat icon={<Users size={15} />} label="Professores" value={schoolInfo.teacher_count} />
+                <MiniStat icon={<DoorOpen size={15} />} label="Salas" value={schoolInfo.room_count} />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── RESUMO GERAL DA ESCOLA (school_manager) ── */}
+      {isSchoolManager && schoolId && schoolName && (
+        <ResumoEscola
+          schoolId={schoolId}
+          schoolName={schoolName}
+          hasElevator={!!schoolInfo?.has_elevator}
+          fdeCode={schoolInfo?.fde_code ?? null}
+          pendenciaAgua={pendingWaterSchools.find(p => p.id === schoolId) ?? null}
+          loadingPendenciaAgua={loadingPendingWater}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {/* ── BANNER DE BOAS-VINDAS ── */}
+      {showWelcomeBanner && !isSchoolManager && (
+        <div className="bg-gradient-to-r from-slate-50 to-blue-50 border border-slate-200/70 p-4 rounded-2xl flex items-start justify-between gap-4 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="p-2 bg-blue-100/60 rounded-xl text-blue-600 shrink-0">
+              <Info size={18} />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-800">Sistema de Gestão SGE-GSU-II</h3>
+              <p className="text-xs text-slate-500 font-medium mt-0.5 leading-relaxed max-w-3xl">
+                Centro de controle integrado para monitoramento da rede, métricas de consumo, acionamento de serviços de emergência e gestão patrimonial.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setShowWelcomeBanner(false)}
+            className="p-1.5 hover:bg-slate-200/60 rounded-lg text-slate-400 hover:text-slate-600 transition-colors shrink-0"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      {/* ── FILTRO SUPERVISOR ── */}
+      {userRole === 'supervisor' && supervisorSchoolsList.length > 0 && (
+        <div className="bg-gradient-to-r from-orange-50 to-white border border-orange-100/60 p-5 rounded-2xl flex flex-col md:flex-row md:items-center gap-4 justify-between shadow-sm">
+          <div className="flex items-center gap-4">
+            <div className="p-3 bg-orange-100/50 rounded-xl text-orange-600 border border-orange-200/50">
+              <Building2 size={22} />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-800">Painel de Supervisão</h3>
+              <p className="text-sm text-slate-500 font-medium">Filtre por unidade ou veja o resumo geral</p>
+            </div>
+          </div>
+          <select
+            className="w-full md:w-auto min-w-[300px] bg-white border border-slate-200 text-slate-700 text-sm font-semibold rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-orange-400 focus:border-transparent shadow-sm cursor-pointer"
+            value={selectedSupervisorSchool}
+            onChange={(e) => handleSupervisorFilterChange(e.target.value)}
+          >
+            <option value="all">📊 Resumo Geral ({supervisorSchoolsList.length} escolas)</option>
+            {supervisorSchoolsList.map(school => (
+              <option key={school.id} value={school.id}>🏫 {school.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {/* ── PRÓXIMOS EVENTOS ── */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
@@ -1077,7 +1094,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
           <StatCard title="Caminhão Pipa" value={stats.waterTruckRequests} icon={<Truck size={20} />} color="blue" loading={loading} label="Solicitações no ano" />
           <StatCard title="Remanejamento" value={stats.inventoryItems} icon={<ArrowRightLeft size={20} />} color="indigo" loading={loading} label="Itens disponíveis" />
         </div>
-      ) : (
+      ) : !isSchoolManager && (
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4">
           <StatCard title="Consumo Médio" value={`${stats.avgConsumption.toFixed(1)} m³`} icon={<Waves size={20} />} color="blue" loading={loading} label="Diário este mês" />
           <StatCard title="Limites Excedidos" value={stats.exceededDays} icon={<AlertTriangle size={20} />} color="amber" loading={loading} label="Neste mês" alert={stats.exceededDays > 0} />
@@ -1214,29 +1231,11 @@ export function Dashboard({ onNavigate }: DashboardProps) {
             <QuickLink icon={<Info size={19} />} title="Manuais e Tutoriais" desc="Aprenda a usar o sistema" pageId="tutoriais" color="blue" onNavigate={onNavigate} />
           </div>
 
-          {/* Resumo extra para school_manager */}
-          {isSchoolManager && (
-            <div className="bg-slate-50 rounded-2xl border border-slate-200 p-4 space-y-3">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Resumo da Unidade</p>
-              {[
-                { label: 'Consumo médio (mês)', value: `${stats.avgConsumption.toFixed(1)} m³`, warn: false },
-                { label: 'Dias com limite excedido', value: String(stats.exceededDays), warn: stats.exceededDays > 0 },
-                { label: 'Chamados em aberto', value: String(stats.openTickets), warn: stats.openTickets > 0 },
-                { label: 'Pipas solicitadas (ano)', value: String(stats.waterTruckRequests), warn: false },
-                { label: 'Faltas de energia (ano)', value: String(stats.powerOutageRecords), warn: false },
-              ].map(({ label, value, warn }) => (
-                <div key={label} className="flex justify-between items-center border-b border-slate-100 pb-2 last:border-0 last:pb-0">
-                  <span className="text-xs font-medium text-slate-500">{label}</span>
-                  <span className={`text-sm font-bold ${warn ? 'text-amber-600' : 'text-slate-800'}`}>{value}</span>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       </div>
 
       {/* ── PENDÊNCIAS DE CONSUMO DE ÁGUA ── */}
-      {(loadingPendingWater || pendingWaterSchools.length > 0) && (
+      {!isSchoolManager && (loadingPendingWater || pendingWaterSchools.length > 0) && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
