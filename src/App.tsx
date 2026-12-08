@@ -13,7 +13,7 @@ import {
   School, Map, ShieldAlert, ChevronLeft, Flame, ChevronDown,
   Bell, MessageSquare, CheckCircle, ClipboardList,
   Wrench, Search, CalendarCheck, BarChart2, Megaphone, DoorOpen, ClipboardCheck, Target,
-  CalendarDays, FileSignature, Bot, HelpCircle, Stamp, Phone, Landmark, Award, UserCheck, CalendarRange, Recycle, Armchair
+  CalendarDays, FileSignature, Bot, HelpCircle, Stamp, Phone, Landmark, Award, UserCheck, CalendarRange, Recycle, Armchair, Mail
 } from 'lucide-react';
 import { AgendaUnificadaModal } from './components/AgendaUnificadaModal';
 import { AlertaEscolaModal } from './components/AlertaEscolaModal';
@@ -73,6 +73,7 @@ import { FormularioDuvidas } from './pages/FormularioDuvidas';
 import DuvidasEscolas from './pages/DuvidasEscolas';
 import VisitasEscolares from './pages/VisitasEscolares';
 import CronogramaSetor from './pages/CronogramaSetor';
+import EmailsEnviados from './pages/EmailsEnviados';
 import Sefisc from './pages/Sefisc';
 import PatrimonioSalas from './pages/PatrimonioSalas';
 import InserviveisUre from './pages/InserviveisUre';
@@ -224,6 +225,7 @@ const MENU_GROUPS: MenuGroup[] = [
   {
     title: 'DOCUMENTOS',
     items: [
+      { id: 'emails-enviados', label: 'E-mails Enviados (Numeração)', icon: <Mail size={20} className="text-blue-500" />, roles: ['regional_admin'] },
       { id: 'assinaturas', label: 'Assinatura de Documentos', icon: <FileSignature size={20} className="text-indigo-500" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente', 'ure_servico', 'ure_ecc'] },
     ]
   },
@@ -821,6 +823,7 @@ export default function App() {
       case 'comunicados': return <Comunicados />;
       case 'visitas-escolares': return <VisitasEscolares />;
       case 'cronograma-setor': return <CronogramaSetor />;
+      case 'emails-enviados': return <EmailsEnviados />;
       case 'sefisc': return <Sefisc />;
       case 'duvidas-escolas': return <DuvidasEscolas />;
       case 'regularizacao-imoveis': return <RegularizacaoImoveis />;

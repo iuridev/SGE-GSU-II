@@ -25,6 +25,7 @@ export const PAGE_LABELS: Record<string, string> = {
   'zeladoria': 'Zeladoria',
   'visitas-escolares': 'Visitas às Escolas',
   'cronograma-setor': 'Cronograma SEOM/SEFISC',
+  'emails-enviados': 'E-mails Enviados (Numeração)',
   'sefisc': 'SEFISC',
   'atendimento-patrimonio': 'Atendimento Patrimônio',
   'reforma-funap': 'Reforma FUNAP (Carteiras/Cadeiras)',
