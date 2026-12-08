@@ -56,6 +56,10 @@ interface Props {
   onNavigate?: (page: string) => void;
 }
 
+// Fiscalização de Serviços Terceirizados ainda em homologação com a equipe da URE:
+// fica fora do resumo do gestor até ser liberada. Basta trocar para true.
+const MOSTRAR_FISCALIZACAO = false;
+
 const AVCB_CSV_URL = import.meta.env.VITE_AVCB_SHEET_CSV_URL as string | undefined;
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const TICKET_ABERTO = ['ABERTO', 'EM_ANDAMENTO', 'AGUARDANDO_ESCOLA'];
@@ -132,7 +136,9 @@ export function ResumoEscola({
         ? sb.from('chamados_telefonicos').select('status').eq('escola_id', schoolId).neq('status', 'CONCLUIDO')
         : Promise.resolve({ data: [] }),
       sb.from('demands').select('title, deadline, status').eq('school_id', schoolId).eq('status', 'PENDENTE').order('deadline', { ascending: true }),
-      sb.from('monitoring_submissions').select('rating, is_completed, is_dispensed').eq('school_id', schoolId),
+      MOSTRAR_FISCALIZACAO
+        ? sb.from('monitoring_submissions').select('rating, is_completed, is_dispensed').eq('school_id', schoolId)
+        : Promise.resolve({ data: [] }),
       sb.from('zeladorias').select('ocupada, ate').eq('school_id', schoolId).maybeSingle(),
       sb.from('asset_processes').select('status').eq('school_id', schoolId).neq('status', 'CONCLUÍDO'),
       sb.from('processos_furtos').select('situacao').eq('escola_id', schoolId).neq('situacao', 'Concluído'),
@@ -236,8 +242,8 @@ export function ResumoEscola({
       });
     }
 
-    // ── Fiscalização de terceirizados ──
-    {
+    // ── Fiscalização de terceirizados (oculta enquanto em homologação) ──
+    if (MOSTRAR_FISCALIZACAO) {
       const f: any[] = dados(fisc) || [];
       const pendentes = f.filter(x => !x.is_completed && !x.is_dispensed).length;
       const avaliadas = f.filter(x => x.is_completed && x.rating != null);
