@@ -1,0 +1,16 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/config.2.0.schema.json",
+  "version": "2.0",
+  "bundles": {
+    "sge-web-part": {
+      "components": [
+        {
+          "entrypoint": "./lib/webparts/sge/SgeWebPart.js",
+          "manifest": "./src/webparts/sge/SgeWebPart.manifest.json"
+        }
+      ]
+    }
+  },
+  "externals": {},
+  "localizedResources": {}
+}

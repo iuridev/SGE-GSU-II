@@ -1,0 +1,39 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/package-solution.schema.json",
+  "solution": {
+    "name": "sge-gsu",
+    "id": "21bc7173-231d-4a97-9267-f3f5e19dd183",
+    "version": "1.0.0.0",
+    "includeClientSideAssets": true,
+    "skipFeatureDeployment": true,
+    "developer": {
+      "name": "URE Guarulhos Sul - SEOM/SEFISC",
+      "websiteUrl": "",
+      "privacyUrl": "",
+      "termsOfUseUrl": "",
+      "mpnId": "Undefined-1.24.2"
+    },
+    "metadata": {
+      "shortDescription": {
+        "default": "SGE-GSU no SharePoint"
+      },
+      "longDescription": {
+        "default": "Sistema de Gestão Escolar da URE Guarulhos Sul (SEOM/SEFISC) embutido como web part. Os dados continuam no mesmo banco do sistema atual."
+      },
+      "screenshotPaths": [],
+      "videoUrl": "",
+      "categories": []
+    },
+    "features": [
+      {
+        "title": "SGE-GSU",
+        "description": "Web part do SGE-GSU.",
+        "id": "de0aa441-93e1-4f87-ba60-aeaa623ca446",
+        "version": "1.0.0.0"
+      }
+    ]
+  },
+  "paths": {
+    "zippedPackage": "solution/sge-gsu.sppkg"
+  }
+}

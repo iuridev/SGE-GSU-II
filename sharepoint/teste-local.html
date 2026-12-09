@@ -22,9 +22,9 @@
 <body>
   <div id="barra-sharepoint">SharePoint (simulado) <button type="button">Botão do SharePoint</button></div>
   <div id="webpart"></div>
-  <script type="module">
-    import { montarSGE } from '../dist-sharepoint/sge-sharepoint.js';
-    window.__desmontar = montarSGE(document.getElementById('webpart'), {
+  <script src="../dist-sharepoint/sge-sharepoint.js"></script>
+  <script>
+    window.__desmontar = SGE.montarSGE(document.getElementById('webpart'), {
       urlPublicaApp: 'https://sge-gsu.vercel.app',
       arquivosPublicos: { 'ure-logo.png': '../public/ure-logo.png', 'brasao-sp.png': '../public/brasao-sp.png' },
     });

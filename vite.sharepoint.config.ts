@@ -1,5 +1,5 @@
 // Build do pacote para o SharePoint: `npm run build:sharepoint`.
-// Gera dist-sharepoint/sge-sharepoint.js (módulo ES com montarSGE) e
+// Gera dist-sharepoint/sge-sharepoint.js (UMD com montarSGE; global SGE) e
 // dist-sharepoint/sge-sharepoint.css. Não interfere no build da Vercel
 // (vite.config.ts), que continua igual.
 //
@@ -56,7 +56,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 20000,
     lib: {
       entry: 'src/embed/sharepoint.tsx',
-      formats: ['es'],
+      formats: ['umd'],
+      name: 'SGE',
       fileName: () => 'sge-sharepoint.js',
       cssFileName: 'sge-sharepoint',
     },

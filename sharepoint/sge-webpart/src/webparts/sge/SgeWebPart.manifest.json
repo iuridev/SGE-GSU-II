@@ -1,0 +1,24 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx/client-side-web-part-manifest.schema.json",
+  "id": "50546d1a-0296-4022-9da9-2fd92a3b6e60",
+  "alias": "SgeWebPart",
+  "componentType": "WebPart",
+
+  // A versão vem do package.json.
+  "version": "*",
+  "manifestVersion": 2,
+
+  "requiresCustomScript": false,
+  // SharePointFullPage permite usar como "app de parte única" (página inteira).
+  "supportedHosts": ["SharePointWebPart", "SharePointFullPage"],
+  "supportsThemeVariants": false,
+
+  "preconfiguredEntries": [{
+    "groupId": "5c03119e-3074-46fd-976b-c60198311f70", // Avançado
+    "group": { "default": "Advanced" },
+    "title": { "default": "SGE-GSU" },
+    "description": { "default": "Sistema de Gestão Escolar – URE Guarulhos Sul (SEOM/SEFISC)" },
+    "officeFabricIconFontName": "Org",
+    "properties": {}
+  }]
+}

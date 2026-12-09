@@ -1,0 +1,1 @@
+{ "patchFiles": ["./webpack-patch/pacote-sge.js"] }

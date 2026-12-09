@@ -1,0 +1,21 @@
+{
+  "@microsoft/generator-sharepoint": {
+    "whichFolder": "subdir",
+    "solutionName": "sge-webpart",
+    "environment": "spo",
+    "packageManager": "npm",
+    "useGulp": false,
+    "componentType": "webpart",
+    "template": "none",
+    "componentName": "SGE",
+    "plusBeta": false,
+    "isCreatingSolution": true,
+    "nodeVersion": "24.14.0",
+    "sdksVersions": {},
+    "version": "1.24.2",
+    "libraryName": "sge-webpart",
+    "libraryId": "21bc7173-231d-4a97-9267-f3f5e19dd183",
+    "solutionShortDescription": "sge-webpart description",
+    "skipFeatureDeployment": true
+  }
+}
