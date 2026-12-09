@@ -1,0 +1,33 @@
+<!doctype html>
+<!--
+  Simula uma página do SharePoint para testar o pacote sem tenant.
+  1. npm run build:sharepoint
+  2. npx vite preview --outDir . --port 4180   (na raiz do repositório)
+  3. abrir http://localhost:4180/sharepoint/teste-local.html
+  A barra azul e o texto em Times representam o SharePoint: não podem mudar
+  de estilo quando o SGE carrega.
+-->
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Teste local – SGE no SharePoint</title>
+  <link rel="stylesheet" href="../dist-sharepoint/sge-sharepoint.css" />
+  <style>
+    body { margin: 0; font-family: 'Times New Roman', serif; }
+    #barra-sharepoint { height: 48px; background: #0078d4; color: #fff; display: flex; align-items: center; padding: 0 16px; font-size: 18px; }
+    #barra-sharepoint button { margin-left: auto; padding: 4px 12px; }
+  </style>
+</head>
+<body>
+  <div id="barra-sharepoint">SharePoint (simulado) <button type="button">Botão do SharePoint</button></div>
+  <div id="webpart"></div>
+  <script type="module">
+    import { montarSGE } from '../dist-sharepoint/sge-sharepoint.js';
+    window.__desmontar = montarSGE(document.getElementById('webpart'), {
+      urlPublicaApp: 'https://sge-gsu.vercel.app',
+      arquivosPublicos: { 'ure-logo.png': '../public/ure-logo.png', 'brasao-sp.png': '../public/brasao-sp.png' },
+    });
+  </script>
+</body>
+</html>

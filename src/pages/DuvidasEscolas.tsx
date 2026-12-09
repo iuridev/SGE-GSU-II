@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
+import { origemPublicaApp } from '../lib/ambiente';
 import { HelpCircle, Loader2, Search, Cloud, List, Link2, Check } from 'lucide-react';
 
 interface Duvida {
@@ -81,7 +82,7 @@ export default function DuvidasEscolas() {
   const [filtroBusca, setFiltroBusca] = useState('');
   const [linkCopiado, setLinkCopiado] = useState(false);
 
-  const linkFormulario = `${window.location.origin}/?duvidas=1`;
+  const linkFormulario = `${origemPublicaApp()}/?duvidas=1`;
 
   function copiarLink() {
     navigator.clipboard.writeText(linkFormulario);

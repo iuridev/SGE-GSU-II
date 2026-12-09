@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 
 import {
-  ASSUNTO, BRASAO_URL, DIRIGENTE, MAPA_ASSINATURAS, MAPA_CAMPOS, MAPA_COLUNAS, MAPA_EXEMPLO,
+  ASSUNTO, brasaoUrl, DIRIGENTE, MAPA_ASSINATURAS, MAPA_CAMPOS, MAPA_COLUNAS, MAPA_EXEMPLO,
   MAPA_LARGURAS, MAPA_LINHAS, MAPA_NOTA, MODELOS, numeroItem, gerarPdfEditavel, gerarWord, textoModelo,
 } from '../lib/guiaInservivelModelos';
 import type { Alinh, Bloco } from '../lib/guiaInservivelModelos';
@@ -118,7 +118,7 @@ const ALINH_CLASSE: Record<Alinh, string> = {
 };
 
 function Brasao({ className = 'w-14' }: { className?: string }) {
-  return <img src={BRASAO_URL} alt="Brasão do Estado de São Paulo" className={`${className} h-auto shrink-0`} />;
+  return <img src={brasaoUrl()} alt="Brasão do Estado de São Paulo" className={`${className} h-auto shrink-0`} />;
 }
 
 function BlocoFolha({ b }: { b: Bloco }) {

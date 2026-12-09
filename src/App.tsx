@@ -2,6 +2,7 @@ import { App as CapApp } from '@capacitor/app';
 import React, { useState, useEffect, useRef } from 'react';
 //import { useNavigate } from 'react-router-dom';
 import { supabase } from './lib/supabase';
+import { emSharePoint, urlArquivoPublico } from './lib/ambiente';
 import { resolveViewRole, isReadOnlyRole } from './lib/roles';
 import { selectEmLotes } from './lib/consultaEmLotes';
 import {
@@ -742,7 +743,9 @@ export default function App() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    window.location.href = '/';
+    // No SharePoint, '/' levaria à raiz do site da Educação; o próprio
+    // onAuthStateChange já volta para a tela de login.
+    if (!emSharePoint()) window.location.href = '/';
   };
 
   const toggleGroup = (title: string) => {
@@ -1214,7 +1217,7 @@ export default function App() {
         title="Acesso Público - URE Guarulhos Sul"
         className="fixed bottom-6 right-6 z-50 w-16 h-16 rounded-full shadow-xl hover:shadow-2xl transition-all duration-200 hover:scale-110 overflow-hidden print:hidden"
       >
-        <img src="/ure-logo.png" alt="URE Guarulhos Sul" className="w-full h-full object-cover" />
+        <img src={urlArquivoPublico('ure-logo.png', '/ure-logo.png')} alt="URE Guarulhos Sul" className="w-full h-full object-cover" />
       </a>
 
       {userRole === 'school_manager' && <AssistenteFlutuante />}

@@ -1,0 +1,20 @@
+/* Ajustes só do pacote SharePoint. Como todo o CSS do pacote, estas regras
+   recebem o prefixo .sge-app no build (vite.sharepoint.config.ts). */
+
+@media screen {
+  /* O app ocupa do topo do contêiner até o fim da janela. */
+  .sge-app {
+    position: relative;
+    height: calc(100vh - var(--sge-topo, 0px));
+    height: calc(100dvh - var(--sge-topo, 0px));
+    overflow: hidden;
+  }
+
+  /* "Tela cheia" passa a ser o tamanho do contêiner, não da janela. */
+  .altura-tela {
+    height: 100%;
+  }
+  .min-h-screen {
+    min-height: 100%;
+  }
+}

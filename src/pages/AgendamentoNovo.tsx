@@ -4,6 +4,7 @@ import { XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Area, AreaCh
 // Importa o cliente configurado do Supabase para conectar com o banco de dados
 import { supabase } from '../lib/supabase';
 import { resolveViewRole } from '../lib/roles';
+import { origemPublicaApp } from '../lib/ambiente';
 import { TimbradoHeader, TimbradoFooter } from '../components/TimbradoPDF';
 // Importa a biblioteca de ícones para deixar a interface bonita
 import {
@@ -2621,7 +2622,7 @@ export function AgendamentoNovo() {
 
 function QRCodesTab({ ambientes }: { ambientes: Ambiente[] }) {
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
-  const [baseUrl, setBaseUrl] = React.useState(() => window.location.origin);
+  const [baseUrl, setBaseUrl] = React.useState(() => origemPublicaApp());
   const canvasRefs = React.useRef<Record<string, HTMLCanvasElement | null>>({});
 
   function getAgendaUrl(id: string) {

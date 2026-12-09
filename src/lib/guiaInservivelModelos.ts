@@ -9,11 +9,12 @@ import {
 import {
   PDFDocument, PDFFont, PDFForm, PDFImage, PDFPage, StandardFonts, TextAlignment, rgb,
 } from 'pdf-lib';
+import { urlArquivoPublico } from './ambiente';
 
 export const URE = 'Unidade Regional de Ensino Guarulhos Sul';
 export const DIRIGENTE = 'Coordenadora Geral – Dirigente Regional de Ensino';
 export const ASSUNTO = 'Arrolamento de Material Inservível e/ou Excedente, com base na Resolução SE 41/00';
-export const BRASAO_URL = `${import.meta.env.BASE_URL}brasao-sp.png`;
+export const brasaoUrl = () => urlArquivoPublico('brasao-sp.png', `${import.meta.env.BASE_URL}brasao-sp.png`);
 
 export type Alinh = 'left' | 'center' | 'right' | 'justify';
 
@@ -207,7 +208,7 @@ function mapaTSV(): string {
 // ---------- Utilidades ----------
 
 async function carregarBrasao(): Promise<Uint8Array> {
-  const resp = await fetch(BRASAO_URL);
+  const resp = await fetch(brasaoUrl());
   if (!resp.ok) throw new Error('Não foi possível carregar o brasão.');
   return new Uint8Array(await resp.arrayBuffer());
 }

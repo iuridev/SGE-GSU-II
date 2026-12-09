@@ -32,3 +32,6 @@ public/lot*.png
 .env.*
 .vercel
 .env*
+
+# Pacote SharePoint (gerado)
+dist-sharepoint

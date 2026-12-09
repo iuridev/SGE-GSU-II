@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
+import { emSharePoint } from '../lib/ambiente';
 //import { useNavigate } from 'react-router-dom';
 
 export function Login() {
@@ -206,7 +207,9 @@ export function Login() {
         const role = profileData.role;
 
         if (role === 'regional_admin' || role === 'school_manager' || role === 'supervisor' || role === 'dirigente'|| role === 'ure_servico'|| role === 'ure_ecc' || role === 'chefe_departamento') {
-          window.location.href = '/painel-regional';
+          // No SharePoint não recarrega a página: o onAuthStateChange do App
+          // já recebe a sessão nova.
+          if (!emSharePoint()) window.location.href = '/painel-regional';
         } else {
           await supabase.auth.signOut();
           throw new Error("Seu perfil (" + role + ") não possui permissão de acesso ao painel.");
