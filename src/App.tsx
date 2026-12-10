@@ -13,7 +13,7 @@ import {
   School, Map, ShieldAlert, ChevronLeft, Flame, ChevronDown,
   Bell, MessageSquare, CheckCircle, ClipboardList,
   Wrench, Search, CalendarCheck, BarChart2, Megaphone, DoorOpen, ClipboardCheck, Target,
-  CalendarDays, FileSignature, Bot, HelpCircle, Stamp, Phone, Landmark, Award, UserCheck, CalendarRange, Recycle, Armchair, Mail
+  CalendarDays, FileSignature, Bot, HelpCircle, Stamp, Phone, Landmark, Award, UserCheck, CalendarRange, Recycle, Armchair, Mail, Video
 } from 'lucide-react';
 import { AgendaUnificadaModal } from './components/AgendaUnificadaModal';
 import { AlertaEscolaModal } from './components/AlertaEscolaModal';
@@ -74,6 +74,7 @@ import DuvidasEscolas from './pages/DuvidasEscolas';
 import VisitasEscolares from './pages/VisitasEscolares';
 import CronogramaSetor from './pages/CronogramaSetor';
 import EmailsEnviados from './pages/EmailsEnviados';
+import AgendamentoTeams from './pages/AgendamentoTeams';
 import Sefisc from './pages/Sefisc';
 import PatrimonioSalas from './pages/PatrimonioSalas';
 import InserviveisUre from './pages/InserviveisUre';
@@ -232,6 +233,7 @@ const MENU_GROUPS: MenuGroup[] = [
   {
     title: 'ATENDIMENTO',
     items: [
+      { id: 'agendamento-teams', label: 'Agendamento Teams (SEOM/SEFISC)', icon: <Video size={20} className="text-indigo-500" />, roles: ['regional_admin', 'school_manager'] },
       { id: 'chat', label: 'Chat', icon: <Ticket size={20} className="text-pink-500" />, roles: ['regional_admin', 'school_manager', 'dirigente'] },
       { id: 'assistente-validacao', label: 'Assistente IA – Validação', icon: <Bot size={20} className="text-blue-500" />, roles: ['regional_admin'] },
       { id: 'assistente-faq', label: 'Assistente IA – Base de Conhecimento', icon: <BookOpen size={20} className="text-blue-500" />, roles: ['regional_admin'] },
@@ -824,6 +826,7 @@ export default function App() {
       case 'visitas-escolares': return <VisitasEscolares />;
       case 'cronograma-setor': return <CronogramaSetor />;
       case 'emails-enviados': return <EmailsEnviados />;
+      case 'agendamento-teams': return <AgendamentoTeams />;
       case 'sefisc': return <Sefisc />;
       case 'duvidas-escolas': return <DuvidasEscolas />;
       case 'regularizacao-imoveis': return <RegularizacaoImoveis />;
