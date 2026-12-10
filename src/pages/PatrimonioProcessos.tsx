@@ -835,6 +835,26 @@ export function PatrimonioProcessos() {
     window.location.href = `mailto:?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(textoRelacaoNl())}`;
   }
 
+  // Espelha envio ao SEAFIN / NL na aba NL_Incorporacao da planilha. Falha aqui
+  // não desfaz o que já foi salvo no banco: só avisa.
+  async function sincronizarPlanilhaNl(processoIds?: string[]) {
+    try {
+      return await invokePatrimonio('sincronizar_nl_incorporacao', processoIds ? { processo_ids: processoIds } : {});
+    } catch (e: any) {
+      console.error('Falha ao sincronizar NL na planilha:', e);
+      alert('Salvo no sistema, mas não foi possível atualizar a planilha de NL de incorporação: ' + (e?.message || e) + '\nUse "Sincronizar planilha" no painel NL de Incorporação para tentar de novo.');
+      return null;
+    }
+  }
+
+  const [nlSincronizando, setNlSincronizando] = useState(false);
+  async function sincronizarPlanilhaNlTodos() {
+    setNlSincronizando(true);
+    const r = await sincronizarPlanilhaNl();
+    setNlSincronizando(false);
+    if (r) alert(`Planilha atualizada: ${r.inseridas ?? 0} linha(s) nova(s), ${r.atualizadas ?? 0} atualizada(s).`);
+  }
+
   // Marca o envio ao SEAFIN com a data de hoje, sem abrir o modal.
   async function marcarEnviadoSeafin(p: PatrimonioProcess) {
     if (!isAdmin) return;
@@ -844,6 +864,7 @@ export function PatrimonioProcessos() {
     setNlEnviando(null);
     if (error) { alert('Erro ao registrar envio: ' + error.message); return; }
     setProcesses(prev => prev.map(x => x.id === p.id ? { ...x, seafin_enviado_em: hoje } : x));
+    sincronizarPlanilhaNl([p.id]);
   }
 
   // Uma fila por tipo de processo (cada tipo é atendido em sua própria ordem
@@ -1118,15 +1139,20 @@ export function PatrimonioProcessos() {
         throw new Error(`Este número de processo SEI (${formData.sei_number}) já se encontra registrado no sistema.`);
       }
 
+      let salvoId = editingProcess?.id || '';
       if (editingProcess) {
         const { error } = await (supabase as any).from('asset_processes').update(payload).eq('id', editingProcess.id);
         if (error) throw error;
       } else {
-        const { error } = await (supabase as any).from('asset_processes').insert([payload]);
+        const { data: inserido, error } = await (supabase as any).from('asset_processes').insert([payload]).select('id').single();
         if (error) throw error;
+        salvoId = inserido?.id || '';
       }
       setIsModalOpen(false);
       fetchProcesses();
+      if (salvoId && (formData.type === 'DOACAO_MAT_PERMANENTE' || editingProcess?.type === 'DOACAO_MAT_PERMANENTE')) {
+        sincronizarPlanilhaNl([salvoId]);
+      }
     } catch (error: any) {
       setFormError(error.message);
     } finally { setSaveLoading(false); }
@@ -1145,6 +1171,7 @@ export function PatrimonioProcessos() {
     if (proc?.type === 'DOACAO_MAT_PERMANENTE') {
       try {
         await invokePatrimonio('vincular_incorporacao_processo', { clear_processo_id: id });
+        await invokePatrimonio('sincronizar_nl_incorporacao', { processo_ids: [id] });
       } catch (e) {
         console.error('Falha ao limpar vínculos do processo excluído:', e);
       }
@@ -1490,8 +1517,20 @@ export function PatrimonioProcessos() {
                   Processos de Doação de Material Permanente enviados via SEI ao SEAFIN e ainda sem NL de incorporação, do envio mais antigo para o mais recente. Ao informar a NL no processo, ele sai desta relação.
                 </p>
               </div>
+              <div className="flex gap-2 shrink-0">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={sincronizarPlanilhaNlTodos}
+                    disabled={nlSincronizando}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition-all disabled:opacity-50"
+                    title="Reescreve a aba NL_Incorporacao da planilha com todos os processos de doação incorporados, enviados ou com NL"
+                  >
+                    {nlSincronizando ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />} Sincronizar planilha
+                  </button>
+                )}
               {nlAguardandoSeafin.length > 0 && (
-                <div className="flex gap-2 shrink-0">
+                <>
                   <button
                     type="button"
                     onClick={copiarRelacaoNl}
@@ -1509,8 +1548,9 @@ export function PatrimonioProcessos() {
                   >
                     <Mail size={14} /> Abrir e-mail
                   </button>
-                </div>
+                </>
               )}
+              </div>
             </div>
 
             {nlAguardandoSeafin.length === 0 ? (
