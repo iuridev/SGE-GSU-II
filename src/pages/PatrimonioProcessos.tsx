@@ -11,7 +11,7 @@ import {
   AlertCircle, History, Flag, ShieldAlert, Gift,
   ClipboardList, DollarSign, ListPlus, Calculator,
   LayoutGrid, CheckCircle, Download, BarChart2, TrendingUp,
-  FileDown, ListOrdered, Undo2
+  FileDown, ListOrdered, Undo2, Send, Mail, Copy
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts';
 import jsPDF from 'jspdf';
@@ -142,6 +142,9 @@ interface PatrimonioProcess {
   subtype?: string;
   items_json?: string;
   doe_date?: string;
+  seafin_enviado_em?: string | null;
+  nl_incorporacao?: string | null;
+  nl_incorporacao_data?: string | null;
   correcao_motivo?: string | null;
   correcao_em?: string | null;
   created_at: string;
@@ -183,6 +186,20 @@ const WORKFLOWS: Record<string, string[]> = {
   'FURTOS': ["RECEBIDO NO SEI", "ANÁLISE SEFISC", "DEVOLVIDO PARA CORREÇÃO", "ENCAMINHADO PARA ASURE", "CONCLUÍDO"],
   'BANDEIRAS': ["RECEBIDO", "ANÁLISE SEFISC", "DEVOLVIDO PARA CORREÇÃO", "ENTREGA NO TIRO DE GUERRA", "BAIXA NO SAM"],
 };
+
+// NL de incorporação (Doação de Material Permanente): depois da incorporação no
+// SAM Patrimônio o processo vai via SEI ao SEAFIN, que gera a NL.
+const ETAPA_INCORPORACAO = 'INCORPORAÇÃO SAM PATRIMÔNIO';
+type SituacaoNl = 'nao_aplica' | 'a_enviar' | 'aguardando' | 'com_nl';
+function situacaoNlIncorporacao(p: Pick<PatrimonioProcess, 'type' | 'current_step' | 'status' | 'seafin_enviado_em' | 'nl_incorporacao'>): SituacaoNl {
+  if (p.type !== 'DOACAO_MAT_PERMANENTE') return 'nao_aplica';
+  if (p.nl_incorporacao?.trim()) return 'com_nl';
+  if (p.seafin_enviado_em) return 'aguardando';
+  const fluxo = WORKFLOWS['DOACAO_MAT_PERMANENTE'];
+  const incorporado = p.status === 'CONCLUÍDO' || fluxo.indexOf(p.current_step) >= fluxo.indexOf(ETAPA_INCORPORACAO);
+  return incorporado ? 'a_enviar' : 'nao_aplica';
+}
+const dataBrCurta = (iso?: string | null) => iso ? new Date(iso.slice(0, 10) + 'T12:00:00').toLocaleDateString('pt-BR') : '-';
 
 export function PatrimonioProcessos() {
   const [processes, setProcesses] = useState<PatrimonioProcess[]>([]);
@@ -251,6 +268,9 @@ export function PatrimonioProcessos() {
     conclusion: 'EM ANDAMENTO',
     subtype: 'Furto',
     doe_date: '',
+    seafin_enviado_em: '',
+    nl_incorporacao: '',
+    nl_incorporacao_data: '',
     correcao_motivo: ''
   });
 
@@ -545,6 +565,8 @@ export function PatrimonioProcessos() {
           ['Nº do Processo SEI', proc.sei_number],
           ['Data do Processo', dataBr(proc.process_date)],
           ['Publicação no DOE', dataBr(proc.doe_date)],
+          ['Enviado ao SEAFIN', dataBr(proc.seafin_enviado_em || undefined)],
+          ['NL de Incorporação', proc.nl_incorporacao ? `${proc.nl_incorporacao}${proc.nl_incorporacao_data ? ` (${dataBr(proc.nl_incorporacao_data)})` : ''}` : 'Aguardando SEAFIN'],
           ['Etapa Atual', proc.current_step || '-'],
           ['Status', statusLabel(proc.status)],
         ],
@@ -765,6 +787,64 @@ export function PatrimonioProcessos() {
       .slice()
       .sort((a, b) => (a.correcao_em || a.created_at).localeCompare(b.correcao_em || b.created_at));
   }, [processes]);
+
+  // NL de incorporação: processos enviados ao SEAFIN ainda sem NL (do envio
+  // mais antigo para o mais recente) e incorporados que ainda não foram enviados.
+  const nlAguardandoSeafin = useMemo(() => processes
+    .filter(p => situacaoNlIncorporacao(p) === 'aguardando')
+    .slice()
+    .sort((a, b) => (a.seafin_enviado_em || '').localeCompare(b.seafin_enviado_em || '')), [processes]);
+
+  const nlAEnviarSeafin = useMemo(() => processes
+    .filter(p => situacaoNlIncorporacao(p) === 'a_enviar')
+    .slice()
+    .sort((a, b) => a.process_date.localeCompare(b.process_date)), [processes]);
+
+  function textoRelacaoNl(): string {
+    const linhas = nlAguardandoSeafin.map((p, idx) => {
+      const dias = diasDesde(p.seafin_enviado_em ? p.seafin_enviado_em + 'T12:00:00' : null);
+      return `${idx + 1}. SEI ${p.sei_number} — ${p.schools?.name || 'Escola não informada'} — enviado em ${dataBrCurta(p.seafin_enviado_em)}${dias !== null ? ` (há ${dias} dia${dias !== 1 ? 's' : ''})` : ''}`;
+    });
+    return [
+      'Prezados(as) do SEAFIN,',
+      '',
+      `Solicitamos, por gentileza, a emissão da NL de incorporação dos ${nlAguardandoSeafin.length} processo${nlAguardandoSeafin.length !== 1 ? 's' : ''} de Doação de Material Permanente abaixo, já incorporado${nlAguardandoSeafin.length !== 1 ? 's' : ''} no SAM Patrimônio e encaminhado${nlAguardandoSeafin.length !== 1 ? 's' : ''} via SEI:`,
+      '',
+      ...linhas,
+      '',
+      'Atenciosamente,',
+    ].join('\n');
+  }
+
+  const [nlCopiado, setNlCopiado] = useState(false);
+  const [nlMostrarAEnviar, setNlMostrarAEnviar] = useState(false);
+  const [nlEnviando, setNlEnviando] = useState<string | null>(null);
+
+  async function copiarRelacaoNl() {
+    try {
+      await navigator.clipboard.writeText(textoRelacaoNl());
+      setNlCopiado(true);
+      setTimeout(() => setNlCopiado(false), 2500);
+    } catch {
+      alert('Não foi possível copiar automaticamente. Use "Abrir e-mail".');
+    }
+  }
+
+  function abrirEmailSeafin() {
+    const assunto = `Solicitação de NL de incorporação — ${nlAguardandoSeafin.length} processo${nlAguardandoSeafin.length !== 1 ? 's' : ''} de Doação de Material Permanente`;
+    window.location.href = `mailto:?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(textoRelacaoNl())}`;
+  }
+
+  // Marca o envio ao SEAFIN com a data de hoje, sem abrir o modal.
+  async function marcarEnviadoSeafin(p: PatrimonioProcess) {
+    if (!isAdmin) return;
+    setNlEnviando(p.id);
+    const hoje = new Date().toLocaleDateString('en-CA');
+    const { error } = await (supabase as any).from('asset_processes').update({ seafin_enviado_em: hoje }).eq('id', p.id);
+    setNlEnviando(null);
+    if (error) { alert('Erro ao registrar envio: ' + error.message); return; }
+    setProcesses(prev => prev.map(x => x.id === p.id ? { ...x, seafin_enviado_em: hoje } : x));
+  }
 
   // Uma fila por tipo de processo (cada tipo é atendido em sua própria ordem
   // de antiguidade). Tipos sem processo pendente não aparecem.
@@ -1017,6 +1097,9 @@ export function PatrimonioProcessos() {
       ...formData,
       occurrence_date: formData.occurrence_date ? formData.occurrence_date : null,
       doe_date: formData.doe_date ? formData.doe_date : null,
+      seafin_enviado_em: formData.seafin_enviado_em || null,
+      nl_incorporacao: formData.nl_incorporacao.trim() || null,
+      nl_incorporacao_data: formData.nl_incorporacao.trim() ? (formData.nl_incorporacao_data || null) : null,
       items_json: formData.type === 'FURTOS' ? JSON.stringify(sinistroItems) : null,
       correcao_motivo: emCorrecao ? formData.correcao_motivo.trim() : null,
       correcao_em: emCorrecao
@@ -1087,6 +1170,9 @@ export function PatrimonioProcessos() {
         conclusion: process.conclusion || 'EM ANDAMENTO',
         subtype: process.subtype || 'Furto',
         doe_date: process.doe_date || '',
+        seafin_enviado_em: process.seafin_enviado_em || '',
+        nl_incorporacao: process.nl_incorporacao || '',
+        nl_incorporacao_data: process.nl_incorporacao_data || '',
         correcao_motivo: process.correcao_motivo || ''
       });
       setSinistroItems(process.items_json ? JSON.parse(process.items_json) : []);
@@ -1113,6 +1199,9 @@ export function PatrimonioProcessos() {
         conclusion: 'EM ANDAMENTO',
         subtype: 'Furto',
         doe_date: '',
+        seafin_enviado_em: '',
+        nl_incorporacao: '',
+        nl_incorporacao_data: '',
         correcao_motivo: ''
       });
       setSinistroItems([]);
@@ -1385,6 +1474,129 @@ export function PatrimonioProcessos() {
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* ── NL DE INCORPORAÇÃO (SEAFIN) ───────────────────────── */}
+        {showQueue && (nlAguardandoSeafin.length > 0 || nlAEnviarSeafin.length > 0) && (
+          <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <Send size={17} className="text-amber-500" />
+                  <h3 className="text-sm font-bold text-slate-800">NL de Incorporação — SEAFIN</h3>
+                </div>
+                <p className="text-xs text-slate-400">
+                  Processos de Doação de Material Permanente enviados via SEI ao SEAFIN e ainda sem NL de incorporação, do envio mais antigo para o mais recente. Ao informar a NL no processo, ele sai desta relação.
+                </p>
+              </div>
+              {nlAguardandoSeafin.length > 0 && (
+                <div className="flex gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={copiarRelacaoNl}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition-all"
+                    title="Copia o texto do e-mail com a relação de processos sem NL"
+                  >
+                    {nlCopiado ? <CheckCircle size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                    {nlCopiado ? 'Copiado!' : 'Copiar relação'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={abrirEmailSeafin}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-amber-500 text-white hover:bg-amber-600 transition-all shadow-sm"
+                    title="Abre o e-mail já com assunto e relação preenchidos"
+                  >
+                    <Mail size={14} /> Abrir e-mail
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {nlAguardandoSeafin.length === 0 ? (
+              <p className="text-sm text-slate-400 py-3 text-center">Nenhum processo aguardando NL do SEAFIN.</p>
+            ) : (
+              <div className="rounded-xl border border-slate-100 overflow-hidden">
+                <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-slate-100 bg-slate-50/60">
+                  <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wide">Aguardando NL</h4>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full text-amber-700 bg-amber-50">
+                    {nlAguardandoSeafin.length} processo{nlAguardandoSeafin.length !== 1 ? 's' : ''}
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                  {nlAguardandoSeafin.map(p => {
+                    const dias = diasDesde(p.seafin_enviado_em ? p.seafin_enviado_em + 'T12:00:00' : null);
+                    return (
+                      <div key={p.id} className="flex items-center gap-3 px-3 py-2.5">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-slate-700 truncate max-w-[14rem]">{p.schools?.name}</span>
+                            <span className="text-xs text-slate-400 font-mono">SEI {p.sei_number}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Enviado em {dataBrCurta(p.seafin_enviado_em)}{dias !== null ? ` · há ${dias} dia${dias !== 1 ? 's' : ''}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openModal(p)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all shrink-0"
+                          title={isAdmin ? 'Abrir o processo para informar a NL' : 'Visualizar processo'}
+                        >
+                          {isAdmin ? <><Edit size={14} /> Informar NL</> : <Eye size={14} />}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {nlAEnviarSeafin.length > 0 && (
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => setNlMostrarAEnviar(v => !v)}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-700"
+                >
+                  {nlMostrarAEnviar ? '▾' : '▸'} Incorporados ainda não enviados ao SEAFIN ({nlAEnviarSeafin.length})
+                </button>
+                {nlMostrarAEnviar && (
+                  <div className="mt-2 rounded-xl border border-slate-100 divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                    {nlAEnviarSeafin.map(p => (
+                      <div key={p.id} className="flex items-center gap-3 px-3 py-2.5">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-slate-700 truncate max-w-[14rem]">{p.schools?.name}</span>
+                            <span className="text-xs text-slate-400 font-mono">SEI {p.sei_number}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">{statusLabel(p.status)} · {p.current_step}</p>
+                        </div>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => marcarEnviadoSeafin(p)}
+                            disabled={nlEnviando === p.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50 rounded-lg transition-all shrink-0 disabled:opacity-50"
+                            title="Registra o envio ao SEAFIN com a data de hoje"
+                          >
+                            {nlEnviando === p.id ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Enviado hoje
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openModal(p)}
+                          className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all shrink-0"
+                          title={isAdmin ? 'Editar processo' : 'Visualizar processo'}
+                        >
+                          {isAdmin ? <Edit size={14} /> : <Eye size={14} />}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1671,6 +1883,21 @@ export function PatrimonioProcessos() {
                           </p>
                         </div>
                       )}
+
+                      {(() => {
+                        const sit = situacaoNlIncorporacao(p);
+                        if (sit === 'nao_aplica') return null;
+                        const badge = sit === 'com_nl'
+                          ? { label: `NL de incorporação ${p.nl_incorporacao}`, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+                          : sit === 'aguardando'
+                          ? { label: `Aguardando NL do SEAFIN · enviado em ${dataBrCurta(p.seafin_enviado_em)}`, cls: 'bg-amber-50 text-amber-700 border-amber-200' }
+                          : { label: 'Enviar ao SEAFIN (NL de incorporação)', cls: 'bg-slate-50 text-slate-600 border-slate-200' };
+                        return (
+                          <span className={`mt-3 inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border ${badge.cls}`}>
+                            <Send size={11} /> {badge.label}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {/* Status + Actions */}
@@ -2374,6 +2601,51 @@ export function PatrimonioProcessos() {
                         value={formData.doe_date}
                         onChange={e => setFormData({ ...formData, doe_date: e.target.value })}
                       />
+                    </div>
+                  )}
+
+                  {situacaoNlIncorporacao(formData) !== 'nao_aplica' && (
+                    <div className="p-4 bg-amber-50/60 border border-amber-100 rounded-xl space-y-3">
+                      <div className="flex items-center gap-2">
+                        <Send size={14} className="text-amber-600" />
+                        <h4 className="text-xs font-bold text-amber-800 uppercase tracking-wider">NL de Incorporação — SEAFIN</h4>
+                      </div>
+                      <p className="text-[11px] text-amber-700/80">
+                        Depois da incorporação no SAM Patrimônio, envie o processo via SEI ao SEAFIN e registre a data. Quando o SEAFIN gerar a NL de incorporação, informe o número aqui.
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-amber-700 uppercase tracking-wider">Enviado ao SEAFIN em</label>
+                          <input
+                            disabled={isReadOnly}
+                            type="date"
+                            className="w-full p-3 bg-white border border-amber-200 rounded-xl text-sm font-medium outline-none focus:border-amber-400 disabled:opacity-50 transition-all"
+                            value={formData.seafin_enviado_em}
+                            onChange={e => setFormData({ ...formData, seafin_enviado_em: e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-amber-700 uppercase tracking-wider">Nº da NL de incorporação</label>
+                          <input
+                            disabled={isReadOnly}
+                            type="text"
+                            placeholder="Quando o SEAFIN emitir"
+                            className="w-full p-3 bg-white border border-amber-200 rounded-xl text-sm font-medium outline-none focus:border-amber-400 disabled:opacity-50 transition-all"
+                            value={formData.nl_incorporacao}
+                            onChange={e => setFormData({ ...formData, nl_incorporacao: e.target.value })}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-amber-700 uppercase tracking-wider">Data da NL</label>
+                          <input
+                            disabled={isReadOnly || !formData.nl_incorporacao.trim()}
+                            type="date"
+                            className="w-full p-3 bg-white border border-amber-200 rounded-xl text-sm font-medium outline-none focus:border-amber-400 disabled:opacity-50 transition-all"
+                            value={formData.nl_incorporacao_data}
+                            onChange={e => setFormData({ ...formData, nl_incorporacao_data: e.target.value })}
+                          />
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
