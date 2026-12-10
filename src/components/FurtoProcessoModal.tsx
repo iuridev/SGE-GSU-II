@@ -22,10 +22,12 @@ export interface ProcessoFurto {
   updated_at: string | null;
   created_at: string | null;
   data_conclusao: string | null;
+  aguardando_patrimonio?: boolean | null;
+  aguardando_patrimonio_em?: string | null;
   schools?: { name: string } | null;
 }
 
-export const FURTO_SELECT = 'id, numero_sei, escola_id, data_ocorrencia, tipo_ocorrencia, numero_bo, autoria, status, situacao, nl_baixa, numero_baixa_sam, itens, valor_total, updated_at, created_at, data_conclusao, schools ( name )';
+export const FURTO_SELECT = 'id, numero_sei, escola_id, data_ocorrencia, tipo_ocorrencia, numero_bo, autoria, status, situacao, nl_baixa, numero_baixa_sam, itens, valor_total, updated_at, created_at, data_conclusao, aguardando_patrimonio, aguardando_patrimonio_em, schools ( name )';
 
 // Mesmas opções da página de Furtos (src/pages/Furtos.tsx).
 const TIPOS_OCORRENCIA = ['FURTO', 'ROUBO', 'EXTRAVIO', 'INCÊNCIO', 'VANDALISMO'];
@@ -41,9 +43,15 @@ const STATUS_OPCOES = [
 export const furtoTemNl = (f: ProcessoFurto) => !!(f.nl_baixa && f.nl_baixa !== 'Aguardando');
 
 // Mesma regra do botão "Registrar Baixa" da página de Furtos: concluído, com
-// prejuízo e ainda sem o nº da baixa no SAM Patrimônio.
+// prejuízo e ainda sem o nº da baixa no SAM Patrimônio. Sinistros de
+// equipamento ainda sem nº de patrimônio ficam de fora (fila própria).
 export const furtoPendenteBaixaSam = (f: ProcessoFurto) =>
-  f.situacao === 'Concluído' && Number(f.valor_total) > 0 && !(f.numero_baixa_sam || '').trim();
+  f.situacao === 'Concluído' && Number(f.valor_total) > 0 && !(f.numero_baixa_sam || '').trim() && !f.aguardando_patrimonio;
+
+// Equipamento furtado antes de receber nº de patrimônio: aguarda o
+// patrimônio para então poder dar baixa no SAM.
+export const furtoAguardandoPatrimonio = (f: ProcessoFurto) =>
+  !!f.aguardando_patrimonio && !(f.numero_baixa_sam || '').trim();
 
 const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -66,6 +74,7 @@ export function FurtoProcessoModal({ furto, readOnly, onClose, onSaved }: Props)
     numero_baixa_sam: furto.numero_baixa_sam || '',
     nl_baixa: furtoTemNl(furto) ? (furto.nl_baixa || '') : '',
   });
+  const [aguardandoPatrimonio, setAguardandoPatrimonio] = useState(!!furto.aguardando_patrimonio);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -94,6 +103,11 @@ export function FurtoProcessoModal({ furto, readOnly, onClose, onSaved }: Props)
       numero_baixa_sam: form.numero_baixa_sam.trim() || null,
       nl_baixa: form.nl_baixa.trim() || 'Aguardando',
       updated_at: agoraIso,
+      aguardando_patrimonio: aguardandoPatrimonio,
+      // Mantém a data original enquanto continuar marcado.
+      aguardando_patrimonio_em: aguardandoPatrimonio
+        ? (furto.aguardando_patrimonio && furto.aguardando_patrimonio_em ? furto.aguardando_patrimonio_em : agoraIso)
+        : null,
     };
     // Igual à página de Furtos: data_conclusao só muda na transição de situação.
     const eraConcluido = furto.situacao === 'Concluído';
@@ -198,6 +212,23 @@ export function FurtoProcessoModal({ furto, readOnly, onClose, onSaved }: Props)
                   <input className={inputCls} value={form.nl_baixa} onChange={set('nl_baixa')} placeholder="Quando o SEAFIN emitir" />
                 </div>
               </div>
+              <label className="flex items-start gap-2.5 p-3 rounded-lg border border-amber-200 bg-amber-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 w-4 h-4 accent-amber-600"
+                  checked={aguardandoPatrimonio}
+                  onChange={e => setAguardandoPatrimonio(e.target.checked)}
+                />
+                <span className="text-xs text-amber-800">
+                  <strong>Equipamento ainda sem nº de patrimônio</strong> — foi furtado antes de ser patrimoniado. O processo sai da fila de baixa no SAM e vai para a fila "Aguardando nº de patrimônio". Desmarque quando o patrimônio for atribuído.
+                  {furto.aguardando_patrimonio && furto.aguardando_patrimonio_em && (
+                    <span className="block text-amber-700/80 mt-0.5">Marcado em {new Date(furto.aguardando_patrimonio_em).toLocaleDateString('pt-BR')}.</span>
+                  )}
+                </span>
+              </label>
+              {(furto.itens || []).some(i => !(i.patrimonio || '').trim()) && !aguardandoPatrimonio && (
+                <p className="text-[11px] text-amber-700">Há itens sem nº de patrimônio informado neste processo.</p>
+              )}
               {furtoPendenteBaixaSam(furto) && (
                 <p className="text-[11px] text-indigo-600">Processo concluído aguardando a baixa no SAM: ao informar o nº da baixa, ele sai da fila.</p>
               )}
