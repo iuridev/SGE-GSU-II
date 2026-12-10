@@ -147,6 +147,47 @@ serve(async (req: Request) => {
       </div>`;
     }
 
+    // --- NOVA SOLICITAÇÃO DE AGENDAMENTO VIA TEAMS ---
+    // Lê a solicitação com o token de quem chamou (RLS): só dispara para quem
+    // enxerga o registro. Destinatário = e-mail do setor escolhido pela escola.
+    else if (normalizedType === 'TEAMS_AGENDAMENTO') {
+      const { data: ag, error: agErr } = await supabaseClient
+        .from('teams_agendamentos')
+        .select('setor, inicio, fim, assunto, contato_nome, contato_telefone, solicitante_nome, schools(name)')
+        .eq('id', String(data?.agendamentoId || ''))
+        .maybeSingle()
+      if (agErr || !ag) throw new Error('Solicitação de agendamento não encontrada.')
+      const emailsSetor: Record<string, string> = {
+        SEOM: 'gsu.seom@educacao.sp.gov.br',
+        SEFISC: 'gsu.sefisc@educacao.sp.gov.br',
+      }
+      recipients = [emailsSetor[ag.setor] || emailsSetor.SEOM]
+      const fmt = (iso: string, opts: Intl.DateTimeFormatOptions) =>
+        new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', ...opts })
+      const dia = fmt(ag.inicio, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })
+      const hIni = fmt(ag.inicio, { hour: '2-digit', minute: '2-digit' })
+      const hFim = fmt(ag.fim, { hour: '2-digit', minute: '2-digit' })
+      const escola = (ag as any).schools?.name || 'Escola'
+      subject = `📅 TEAMS ${ag.setor}: solicitação de ${escola} — ${fmt(ag.inicio, { day: '2-digit', month: '2-digit' })} ${hIni}`
+      htmlContent = `<div style="font-family: sans-serif; padding: 20px; color: #1e293b;">
+        <h2 style="color: #4f46e5;">Nova solicitação de atendimento via Teams — ${escapeHtml(ag.setor)}</h2>
+        <div style="padding: 15px; background: #eef2ff; border-radius: 10px; border: 1px solid #c7d2fe; margin-bottom: 15px;">
+          <p style="margin: 0;"><b>Escola:</b> ${escapeHtml(escola)}</p>
+          <p style="margin: 5px 0 0;"><b>Horário solicitado:</b> ${escapeHtml(dia)}, ${escapeHtml(hIni)} – ${escapeHtml(hFim)}</p>
+          <p style="margin: 5px 0 0;"><b>Participante:</b> ${escapeHtml(ag.contato_nome)}</p>
+          <p style="margin: 5px 0 0;"><b>Telefone:</b> ${escapeHtml(ag.contato_telefone)}</p>
+          <p style="margin: 5px 0 0;"><b>Solicitado por:</b> ${escapeHtml(ag.solicitante_nome)}</p>
+        </div>
+        <p><b>Assunto:</b></p>
+        <pre style="white-space: pre-wrap; font-family: sans-serif;">${escapeHtml(ag.assunto)}</pre>
+        <p style="font-size: 13px; color: #64748b;">Para deferir, indeferir ou remarcar, acesse o SGE-GSU › Atendimento › Agendamento Teams (SEOM/SEFISC).</p>
+      </div>`;
+    }
+
+    else {
+      throw new Error('Tipo de e-mail não suportado.')
+    }
+
     // DISPARO
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',

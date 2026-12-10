@@ -237,7 +237,7 @@ function VisaoEscola({ schoolId, userNome, disponibilidades, ocupados, agendamen
     }
     setSalvando(true);
     setMsg(null);
-    const { error } = await (supabase as any).from('teams_agendamentos').insert([{
+    const { data: criado, error } = await (supabase as any).from('teams_agendamentos').insert([{
       school_id: schoolId,
       solicitante_nome: userNome,
       contato_nome: contatoNome.trim(),
@@ -247,13 +247,22 @@ function VisaoEscola({ schoolId, userNome, disponibilidades, ocupados, agendamen
       inicio: slot.inicio,
       fim: slot.fim,
       assunto: assunto.trim(),
-    }]);
+    }]).select('id').single();
     setSalvando(false);
     if (error) {
       setMsg({ tipo: 'erro', texto: mensagemErro(error) });
       await recarregar();
       setSlot(null);
       return;
+    }
+    // Avisa o setor por e-mail. Falha no e-mail não desfaz a solicitação: ela
+    // já aparece na página da regional.
+    if (criado?.id) {
+      supabase.functions.invoke('send-outage-email', {
+        body: { type: 'TEAMS_AGENDAMENTO', data: { agendamentoId: criado.id } },
+      }).then(({ error: errEmail }) => {
+        if (errEmail) console.error('Falha ao enviar e-mail do agendamento Teams:', errEmail);
+      });
     }
     setMsg({ tipo: 'ok', texto: `Solicitação enviada para ${fmtDia(slot.inicio)}, às ${fmtHora(slot.inicio)}. A regional vai analisar e confirmar, ou propor outra data.` });
     setSlot(null);
