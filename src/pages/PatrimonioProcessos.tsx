@@ -11,7 +11,7 @@ import {
   AlertCircle, History, Flag, ShieldAlert, Gift,
   ClipboardList, DollarSign, ListPlus, Calculator,
   LayoutGrid, CheckCircle, Download, BarChart2, TrendingUp,
-  FileDown, ListOrdered, Undo2, Send, Mail, Copy
+  FileDown, ListOrdered, Undo2, Send, Mail, Copy, Play
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts';
 import jsPDF from 'jspdf';
@@ -148,6 +148,8 @@ interface PatrimonioProcess {
   nl_gestao_anterior?: boolean | null;
   correcao_motivo?: string | null;
   correcao_em?: string | null;
+  em_atendimento_em?: string | null;
+  fila_retorno_em?: string | null;
   created_at: string;
   schools?: { name: string };
 }
@@ -767,22 +769,44 @@ export function PatrimonioProcessos() {
   const isAdmin = userRole === 'regional_admin';
   const isReadOnly = !!editingProcess && !isAdmin;
 
-  // Fila de priorização: processos pendentes ordenados do mais antigo para o
-  // mais recente. Ao ser concluído ou devolvido à escola para correção, o
-  // processo some da fila; quando a escola responde e o status volta a
-  // andamento, ele retorna à posição original (ordem por process_date). Oculta para school_manager por decisão de
-  // produto — a fila é uma ferramenta de gestão regional, não da escola.
+  // Fila de priorização, por tipo:
+  //  1. o(s) processo(s) marcado(s) "Em atendimento" (em_atendimento_em);
+  //  2. os que voltaram da escola após correção (fila_retorno_em), na ordem em
+  //     que voltaram — entram logo atrás do que está sendo atendido;
+  //  3. os demais, do mais antigo para o mais recente (process_date).
+  // Ao ser concluído ou devolvido à escola, o processo sai da fila. Oculta para
+  // school_manager por decisão de produto — ferramenta de gestão regional.
   const showQueue = userRole !== '' && userRole !== 'school_manager';
 
   const pendingQueue = useMemo(() => {
+    const grupo = (p: PatrimonioProcess) => (p.em_atendimento_em ? 0 : p.fila_retorno_em ? 1 : 2);
     return processes
       .filter(p => p.status !== 'CONCLUÍDO' && p.status !== STATUS_CORRECAO)
       .slice()
       .sort((a, b) => {
+        const ga = grupo(a), gb = grupo(b);
+        if (ga !== gb) return ga - gb;
+        if (ga === 0) return (a.em_atendimento_em || '').localeCompare(b.em_atendimento_em || '');
+        if (ga === 1) return (a.fila_retorno_em || '').localeCompare(b.fila_retorno_em || '');
         if (a.process_date !== b.process_date) return a.process_date.localeCompare(b.process_date);
         return a.created_at.localeCompare(b.created_at);
       });
   }, [processes]);
+
+  const [atendimentoSalvando, setAtendimentoSalvando] = useState<string | null>(null);
+
+  async function alternarEmAtendimento(p: PatrimonioProcess) {
+    if (!isAdmin) return;
+    const valor = p.em_atendimento_em ? null : new Date().toISOString();
+    setAtendimentoSalvando(p.id);
+    const { error } = await (supabase as any).from('asset_processes').update({ em_atendimento_em: valor }).eq('id', p.id);
+    setAtendimentoSalvando(null);
+    if (error) {
+      alert('Não foi possível atualizar: ' + error.message);
+      return;
+    }
+    setProcesses(prev => prev.map(x => (x.id === p.id ? { ...x, em_atendimento_em: valor } : x)));
+  }
 
   // Devolvidos à escola, do que espera há mais tempo para o mais recente.
   const aguardandoEscola = useMemo(() => {
@@ -1136,7 +1160,15 @@ export function PatrimonioProcessos() {
     // correcao_em marca o início da devolução atual: mantém a data original se
     // o processo já estava em correção e zera quando a escola responde.
     const jaEstavaEmCorrecao = editingProcess?.status === STATUS_CORRECAO;
+    const saiDaFila = emCorrecao || formData.status === 'CONCLUÍDO';
+    // Escola respondeu à devolução: volta logo atrás do que está em atendimento.
+    const fila_retorno_em = saiDaFila
+      ? null
+      : (jaEstavaEmCorrecao ? new Date().toISOString() : (editingProcess?.fila_retorno_em || null));
+    const em_atendimento_em = saiDaFila ? null : (editingProcess?.em_atendimento_em || null);
     const payload = {
+      fila_retorno_em,
+      em_atendimento_em,
       ...formData,
       occurrence_date: formData.occurrence_date ? formData.occurrence_date : null,
       doe_date: formData.doe_date ? formData.doe_date : null,
@@ -1345,7 +1377,7 @@ export function PatrimonioProcessos() {
               <h3 className="text-sm font-bold text-slate-800">Fila de Atendimento por Antiguidade</h3>
             </div>
             <p className="text-xs text-slate-400 mb-4">
-              Uma fila para cada tipo de processo, ordenada do mais antigo para o mais recente. Ao ser concluído, o processo sai da fila automaticamente.
+              Uma fila para cada tipo de processo, ordenada do mais antigo para o mais recente. O processo em atendimento fica no topo; os que voltam da escola após correção entram logo atrás dele. Ao ser concluído, o processo sai da fila automaticamente.
             </p>
 
             {queuesByType.length === 0 && filaBaixaSam.length === 0 ? (
@@ -1415,29 +1447,56 @@ export function PatrimonioProcessos() {
                     <div className="space-y-2 max-h-72 overflow-y-auto p-2">
                       {items.map((p, idx) => {
                         const daysWaiting = Math.max(0, Math.floor((Date.now() - new Date(p.process_date + 'T00:00:00').getTime()) / 86400000));
-                        const isNext = idx === 0;
+                        const emAtendimento = !!p.em_atendimento_em;
+                        const idxProximo = items.findIndex(x => !x.em_atendimento_em);
+                        const isNext = idx === idxProximo;
+                        const destaque = emAtendimento || (idxProximo === 0 && isNext);
+                        const diasAtendimento = diasDesde(p.em_atendimento_em);
                         return (
                           <div
                             key={p.id}
-                            className={`flex items-center gap-3 p-3 rounded-xl border ${isNext ? 'bg-indigo-50 border-indigo-200' : 'bg-slate-50 border-slate-100'}`}
+                            className={`flex items-center gap-3 p-3 rounded-xl border ${emAtendimento ? 'bg-emerald-50 border-emerald-300' : destaque ? 'bg-indigo-50 border-indigo-200' : 'bg-slate-50 border-slate-100'}`}
                           >
-                            <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 font-bold text-xs ${isNext ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500 border border-slate-200'}`}>
+                            <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 font-bold text-xs ${emAtendimento ? 'bg-emerald-600 text-white' : destaque ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500 border border-slate-200'}`}>
                               {idx + 1}º
                             </div>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className="text-xs font-bold text-slate-700 truncate max-w-[10rem]">{p.schools?.name}</span>
                                 <span className="text-xs text-slate-400 font-mono">SEI {p.sei_number}</span>
+                                {emAtendimento && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wide">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Em atendimento
+                                  </span>
+                                )}
                                 {isNext && (
                                   <span className="text-[10px] font-bold text-indigo-600 bg-indigo-100 px-2 py-0.5 rounded-full uppercase tracking-wide">
                                     Próximo
                                   </span>
                                 )}
+                                {p.fila_retorno_em && (
+                                  <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full uppercase tracking-wide" title={`Retornou da escola em ${new Date(p.fila_retorno_em).toLocaleDateString('pt-BR')}`}>
+                                    Retornou da escola
+                                  </span>
+                                )}
                               </div>
                               <p className="text-[11px] text-slate-400 mt-0.5">
                                 {p.type === 'FURTOS' ? `${p.subtype} · ` : ''}aguardando há {daysWaiting} dia{daysWaiting !== 1 ? 's' : ''}
+                                {emAtendimento && diasAtendimento !== null ? ` · em atendimento ${diasAtendimento === 0 ? 'desde hoje' : `há ${diasAtendimento} dia${diasAtendimento !== 1 ? 's' : ''}`}` : ''}
                               </p>
                             </div>
+                            {isAdmin && (emAtendimento || idx === 0 || isNext) && (
+                              <button
+                                type="button"
+                                onClick={() => alternarEmAtendimento(p)}
+                                disabled={atendimentoSalvando === p.id}
+                                className={`shrink-0 inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold rounded-lg border transition-all disabled:opacity-50 ${emAtendimento ? 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-white text-indigo-600 border-indigo-200 hover:bg-indigo-100'}`}
+                                title={emAtendimento ? 'Desmarcar: o processo deixa de estar em atendimento' : 'Marcar que este processo está sendo atendido agora'}
+                              >
+                                {atendimentoSalvando === p.id ? <Loader2 size={12} className="animate-spin" /> : emAtendimento ? <X size={12} /> : <Play size={12} />}
+                                {emAtendimento ? 'Parar' : 'Atender'}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => openModal(p)}
@@ -1464,7 +1523,7 @@ export function PatrimonioProcessos() {
                   </h4>
                 </div>
                 <p className="text-[11px] text-slate-400 mb-3">
-                  Processos devolvidos para correção. Ao mudar o status de volta para andamento, o processo retorna à sua posição original na fila.
+                  Processos devolvidos para correção. Ao mudar o status de volta para andamento, o processo retorna à fila logo atrás do que está em atendimento.
                 </p>
                 <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                   {aguardandoEscola.map(p => {
@@ -2825,7 +2884,7 @@ export function PatrimonioProcessos() {
                         onChange={e => setFormData({ ...formData, correcao_motivo: e.target.value })}
                       />
                       <p className="text-[11px] text-red-600/80">
-                        Enquanto estiver devolvido, o processo fica fora da fila por antiguidade e conta como "Aguardando Escola". Quando a escola responder, volte o status para Recebido ou Em Apuração.
+                        Enquanto estiver devolvido, o processo fica fora da fila por antiguidade e conta como "Aguardando Escola". Quando a escola responder, volte o status para Recebido ou Em Apuração: o processo entra na fila logo atrás do que está em atendimento.
                         {editingProcess?.status === STATUS_CORRECAO && editingProcess.correcao_em && (
                           <> Devolvido em {new Date(editingProcess.correcao_em).toLocaleDateString('pt-BR')}.</>
                         )}
