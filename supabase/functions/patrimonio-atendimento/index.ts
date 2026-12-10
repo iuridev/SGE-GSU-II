@@ -14,6 +14,7 @@ const ATENDIMENTOS_SHEET = 'Atendimentos_Teams'
 const OBSERVACOES_SHEET = 'Observacoes_Processos'
 const REMANEJAMENTOS_SHEET = 'Remanejamentos_Patrimonio'
 const INCORPORACOES_SHEET = 'Incorporacoes_Pendentes'
+const NL_INCORPORACAO_SHEET = 'NL_Incorporacao'
 
 const ATENDIMENTOS_COLUMNS = [
   'id', 'data_atendimento', 'escola_id', 'escola_nome', 'fde_code',
@@ -82,6 +83,25 @@ const INCORPORACOES_COLUMNS = [
   // sem item vinculado = escola ainda não mandou a nota fiscal.
   'fde_envio_chave',
 ]
+// Espelho, na planilha, do envio ao SEAFIN e da NL de incorporação dos processos
+// de Doação de Material Permanente (fonte: asset_processes no Postgres). Uma linha
+// por processo, chave processo_id; reescrita a cada sincronização. Campos novos
+// sempre no FINAL (ver aviso em REMANEJAMENTOS_COLUMNS).
+const NL_INCORPORACAO_COLUMNS = [
+  'processo_id', 'processo_sei', 'escola_id', 'escola_nome', 'data_processo',
+  'etapa_atual', 'status_processo', 'situacao_nl',
+  'seafin_enviado_em', 'nl_incorporacao', 'nl_incorporacao_data',
+  'atualizado_por', 'atualizado_em',
+]
+const ETAPAS_INCORPORADO = ['INCORPORAÇÃO SAM PATRIMÔNIO', 'SIAFEM CONTÁBIL', 'CONCLUÍDO']
+
+function situacaoNl(proc: any): string {
+  if (String(proc.nl_incorporacao || '').trim()) return 'Com NL'
+  if (proc.seafin_enviado_em) return 'Aguardando NL do SEAFIN'
+  if (proc.status === 'CONCLUÍDO' || ETAPAS_INCORPORADO.includes(proc.current_step)) return 'A enviar ao SEAFIN'
+  return 'Em andamento'
+}
+
 const ORIGENS_AQUISICAO_VALIDAS = ['Entrega FDE/SEDUC', 'Aquisição PDDE Federal', 'Aquisição PDDE Paulista']
 const ORGAOS_ENTREGA_VALIDOS = ['FDE', 'CEQUI', 'CITEM', 'COINTEC']
 
@@ -611,6 +631,79 @@ Deno.serve(async (req) => {
       // com a data de hoje só quem está com cadastrado_sam=TRUE e data_cadastro_sam
       // ainda vazia — idempotente, pode ser chamado de novo sem duplicar/sobrescrever
       // nada em quem já tem data.
+      // Atualiza a aba NL_Incorporacao a partir do Postgres.
+      //  - { processo_ids: [...] } → só esses processos (chamado ao salvar/excluir)
+      //  - {}                      → todos os de Doação de Material Permanente já
+      //                              incorporados, enviados ou com NL (carga inicial)
+      case 'sincronizar_nl_incorporacao': {
+        exigirRegionalAdmin(p)
+        const sheet = await getOrCreateSheet(doc, NL_INCORPORACAO_SHEET, NL_INCORPORACAO_COLUMNS)
+        const ids: string[] = Array.isArray(body.processo_ids) ? body.processo_ids.map((x: unknown) => String(x)).filter(Boolean) : []
+
+        let query = supabase
+          .from('asset_processes')
+          .select('id, sei_number, school_id, process_date, current_step, status, seafin_enviado_em, nl_incorporacao, nl_incorporacao_data, schools(name)')
+          .eq('type', 'DOACAO_MAT_PERMANENTE')
+        if (ids.length > 0) query = query.in('id', ids)
+        const { data: procs, error: procErr } = await query
+        if (procErr) throw new Error('Erro ao ler processos: ' + procErr.message)
+
+        const agora = new Date().toISOString()
+        const linhaDe = (proc: any) => ({
+          processo_id: proc.id,
+          processo_sei: proc.sei_number || '',
+          escola_id: proc.school_id || '',
+          escola_nome: proc.schools?.name || '',
+          data_processo: proc.process_date || '',
+          etapa_atual: proc.current_step || '',
+          status_processo: proc.status || '',
+          situacao_nl: situacaoNl(proc),
+          seafin_enviado_em: proc.seafin_enviado_em || '',
+          nl_incorporacao: proc.nl_incorporacao || '',
+          nl_incorporacao_data: proc.nl_incorporacao_data || '',
+          atualizado_por: autorNome,
+          atualizado_em: agora,
+        })
+
+        const rows = await sheet.getRows()
+        const porId = new Map<string, any>(rows.map((r: any) => [String(r.get('processo_id')), r]))
+        const encontrados = new Set<string>()
+        const novas: Record<string, string>[] = []
+        let atualizadas = 0
+
+        for (const proc of (procs || []) as any[]) {
+          encontrados.add(proc.id)
+          const linha = linhaDe(proc)
+          const row = porId.get(proc.id)
+          if (row) {
+            const mudou = NL_INCORPORACAO_COLUMNS
+              .filter(c => c !== 'atualizado_por' && c !== 'atualizado_em')
+              .some(c => String(row.get(c) ?? '') !== String((linha as any)[c] ?? ''))
+            if (!mudou) continue
+            for (const c of NL_INCORPORACAO_COLUMNS) row.set(c, (linha as any)[c])
+            await row.save()
+            atualizadas++
+          } else if (linha.situacao_nl !== 'Em andamento') {
+            novas.push(linha)
+          }
+        }
+        if (novas.length > 0) await sheet.addRows(novas)
+
+        // Processo pedido explicitamente e que não existe mais no Postgres (excluído).
+        for (const id of ids) {
+          if (encontrados.has(id)) continue
+          const row = porId.get(id)
+          if (row && row.get('situacao_nl') !== 'Processo excluído') {
+            row.set('situacao_nl', 'Processo excluído')
+            row.set('atualizado_por', autorNome)
+            row.set('atualizado_em', agora)
+            await row.save()
+            atualizadas++
+          }
+        }
+        return ok(corsHeaders, { success: true, inseridas: novas.length, atualizadas })
+      }
+
       case 'backfill_datas_remanejamento': {
         exigirRegionalAdmin(p)
         const sheet = await getOrCreateSheet(doc, REMANEJAMENTOS_SHEET, REMANEJAMENTOS_COLUMNS)
