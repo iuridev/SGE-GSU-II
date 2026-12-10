@@ -97,6 +97,7 @@ const ETAPAS_INCORPORADO = ['INCORPORAÇÃO SAM PATRIMÔNIO', 'SIAFEM CONTÁBIL'
 
 function situacaoNl(proc: any): string {
   if (String(proc.nl_incorporacao || '').trim()) return 'Com NL'
+  if (proc.nl_gestao_anterior) return 'Gestão anterior (sem NL)'
   if (proc.seafin_enviado_em) return 'Aguardando NL do SEAFIN'
   if (proc.status === 'CONCLUÍDO' || ETAPAS_INCORPORADO.includes(proc.current_step)) return 'A enviar ao SEAFIN'
   return 'Em andamento'
@@ -642,7 +643,7 @@ Deno.serve(async (req) => {
 
         let query = supabase
           .from('asset_processes')
-          .select('id, sei_number, school_id, process_date, current_step, status, seafin_enviado_em, nl_incorporacao, nl_incorporacao_data, schools(name)')
+          .select('id, sei_number, school_id, process_date, current_step, status, seafin_enviado_em, nl_incorporacao, nl_incorporacao_data, nl_gestao_anterior, schools(name)')
           .eq('type', 'DOACAO_MAT_PERMANENTE')
         if (ids.length > 0) query = query.in('id', ids)
         const { data: procs, error: procErr } = await query
