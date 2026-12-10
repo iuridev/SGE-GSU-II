@@ -145,6 +145,7 @@ interface PatrimonioProcess {
   seafin_enviado_em?: string | null;
   nl_incorporacao?: string | null;
   nl_incorporacao_data?: string | null;
+  nl_gestao_anterior?: boolean | null;
   correcao_motivo?: string | null;
   correcao_em?: string | null;
   created_at: string;
@@ -190,10 +191,12 @@ const WORKFLOWS: Record<string, string[]> = {
 // NL de incorporação (Doação de Material Permanente): depois da incorporação no
 // SAM Patrimônio o processo vai via SEI ao SEAFIN, que gera a NL.
 const ETAPA_INCORPORACAO = 'INCORPORAÇÃO SAM PATRIMÔNIO';
-type SituacaoNl = 'nao_aplica' | 'a_enviar' | 'aguardando' | 'com_nl';
-function situacaoNlIncorporacao(p: Pick<PatrimonioProcess, 'type' | 'current_step' | 'status' | 'seafin_enviado_em' | 'nl_incorporacao'>): SituacaoNl {
+type SituacaoNl = 'nao_aplica' | 'a_enviar' | 'aguardando' | 'com_nl' | 'gestao_anterior';
+function situacaoNlIncorporacao(p: Pick<PatrimonioProcess, 'type' | 'current_step' | 'status' | 'seafin_enviado_em' | 'nl_incorporacao' | 'nl_gestao_anterior'>): SituacaoNl {
   if (p.type !== 'DOACAO_MAT_PERMANENTE') return 'nao_aplica';
   if (p.nl_incorporacao?.trim()) return 'com_nl';
+  // Sem NL e herdado da gestão anterior: não é pendência da gestão atual.
+  if (p.nl_gestao_anterior) return 'gestao_anterior';
   if (p.seafin_enviado_em) return 'aguardando';
   const fluxo = WORKFLOWS['DOACAO_MAT_PERMANENTE'];
   const incorporado = p.status === 'CONCLUÍDO' || fluxo.indexOf(p.current_step) >= fluxo.indexOf(ETAPA_INCORPORACAO);
@@ -271,6 +274,7 @@ export function PatrimonioProcessos() {
     seafin_enviado_em: '',
     nl_incorporacao: '',
     nl_incorporacao_data: '',
+    nl_gestao_anterior: false,
     correcao_motivo: ''
   });
 
@@ -566,7 +570,7 @@ export function PatrimonioProcessos() {
           ['Data do Processo', dataBr(proc.process_date)],
           ['Publicação no DOE', dataBr(proc.doe_date)],
           ['Enviado ao SEAFIN', dataBr(proc.seafin_enviado_em || undefined)],
-          ['NL de Incorporação', proc.nl_incorporacao ? `${proc.nl_incorporacao}${proc.nl_incorporacao_data ? ` (${dataBr(proc.nl_incorporacao_data)})` : ''}` : 'Aguardando SEAFIN'],
+          ['NL de Incorporação', proc.nl_incorporacao ? `${proc.nl_incorporacao}${proc.nl_incorporacao_data ? ` (${dataBr(proc.nl_incorporacao_data)})` : ''}` : proc.nl_gestao_anterior ? 'Não registrada (gestão anterior)' : 'Aguardando SEAFIN'],
           ['Etapa Atual', proc.current_step || '-'],
           ['Status', statusLabel(proc.status)],
         ],
@@ -795,6 +799,11 @@ export function PatrimonioProcessos() {
     .slice()
     .sort((a, b) => (a.seafin_enviado_em || '').localeCompare(b.seafin_enviado_em || '')), [processes]);
 
+  const nlGestaoAnterior = useMemo(() => processes
+    .filter(p => situacaoNlIncorporacao(p) === 'gestao_anterior')
+    .slice()
+    .sort((a, b) => a.process_date.localeCompare(b.process_date)), [processes]);
+
   const nlAEnviarSeafin = useMemo(() => processes
     .filter(p => situacaoNlIncorporacao(p) === 'a_enviar')
     .slice()
@@ -853,6 +862,19 @@ export function PatrimonioProcessos() {
     const r = await sincronizarPlanilhaNl();
     setNlSincronizando(false);
     if (r) alert(`Planilha atualizada: ${r.inseridas ?? 0} linha(s) nova(s), ${r.atualizadas ?? 0} atualizada(s).`);
+  }
+
+  // Marca/desmarca o processo como herdado da gestão anterior (sem NL).
+  const [nlMostrarGestaoAnterior, setNlMostrarGestaoAnterior] = useState(false);
+  async function marcarGestaoAnterior(p: PatrimonioProcess, valor: boolean) {
+    if (!isAdmin) return;
+    if (valor && !confirm(`Marcar o processo SEI ${p.sei_number} (${p.schools?.name || ''}) como da gestão anterior? Ele deixa de aparecer como pendência de NL.`)) return;
+    setNlEnviando(p.id);
+    const { error } = await (supabase as any).from('asset_processes').update({ nl_gestao_anterior: valor }).eq('id', p.id);
+    setNlEnviando(null);
+    if (error) { alert('Erro ao atualizar: ' + error.message); return; }
+    setProcesses(prev => prev.map(x => x.id === p.id ? { ...x, nl_gestao_anterior: valor } : x));
+    sincronizarPlanilhaNl([p.id]);
   }
 
   // Marca o envio ao SEAFIN com a data de hoje, sem abrir o modal.
@@ -1200,6 +1222,7 @@ export function PatrimonioProcessos() {
         seafin_enviado_em: process.seafin_enviado_em || '',
         nl_incorporacao: process.nl_incorporacao || '',
         nl_incorporacao_data: process.nl_incorporacao_data || '',
+        nl_gestao_anterior: !!process.nl_gestao_anterior,
         correcao_motivo: process.correcao_motivo || ''
       });
       setSinistroItems(process.items_json ? JSON.parse(process.items_json) : []);
@@ -1229,6 +1252,7 @@ export function PatrimonioProcessos() {
         seafin_enviado_em: '',
         nl_incorporacao: '',
         nl_incorporacao_data: '',
+        nl_gestao_anterior: false,
         correcao_motivo: ''
       });
       setSinistroItems([]);
@@ -1505,7 +1529,7 @@ export function PatrimonioProcessos() {
         )}
 
         {/* ── NL DE INCORPORAÇÃO (SEAFIN) ───────────────────────── */}
-        {showQueue && (nlAguardandoSeafin.length > 0 || nlAEnviarSeafin.length > 0) && (
+        {showQueue && (nlAguardandoSeafin.length > 0 || nlAEnviarSeafin.length > 0 || nlGestaoAnterior.length > 0) && (
           <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
               <div>
@@ -1577,6 +1601,17 @@ export function PatrimonioProcessos() {
                             Enviado em {dataBrCurta(p.seafin_enviado_em)}{dias !== null ? ` · há ${dias} dia${dias !== 1 ? 's' : ''}` : ''}
                           </p>
                         </div>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => marcarGestaoAnterior(p, true)}
+                            disabled={nlEnviando === p.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 rounded-lg transition-all shrink-0 disabled:opacity-50"
+                            title="Processo herdado da gestão anterior, sem NL: deixa de contar como pendência"
+                          >
+                            <History size={14} /> Gestão anterior
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openModal(p)}
@@ -1615,6 +1650,17 @@ export function PatrimonioProcessos() {
                         {isAdmin && (
                           <button
                             type="button"
+                            onClick={() => marcarGestaoAnterior(p, true)}
+                            disabled={nlEnviando === p.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 rounded-lg transition-all shrink-0 disabled:opacity-50"
+                            title="Processo herdado da gestão anterior, sem NL: deixa de contar como pendência"
+                          >
+                            <History size={14} /> Gestão anterior
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
                             onClick={() => marcarEnviadoSeafin(p)}
                             disabled={nlEnviando === p.id}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50 rounded-lg transition-all shrink-0 disabled:opacity-50"
@@ -1631,6 +1677,46 @@ export function PatrimonioProcessos() {
                         >
                           {isAdmin ? <Edit size={14} /> : <Eye size={14} />}
                         </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {nlGestaoAnterior.length > 0 && (
+              <div className="mt-3">
+                <button
+                  type="button"
+                  onClick={() => setNlMostrarGestaoAnterior(v => !v)}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-700"
+                >
+                  {nlMostrarGestaoAnterior ? '▾' : '▸'} Sem NL — gestão anterior ({nlGestaoAnterior.length})
+                </button>
+                {nlMostrarGestaoAnterior && (
+                  <div className="mt-2 rounded-xl border border-slate-100 divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                    {nlGestaoAnterior.map(p => (
+                      <div key={p.id} className="flex items-center gap-3 px-3 py-2.5">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-slate-700 truncate max-w-[14rem]">{p.schools?.name}</span>
+                            <span className="text-xs text-slate-400 font-mono">SEI {p.sei_number}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Processo de {dataBrCurta(p.process_date)}{p.seafin_enviado_em ? ` · enviado ao SEAFIN em ${dataBrCurta(p.seafin_enviado_em)}` : ''}
+                          </p>
+                        </div>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => marcarGestaoAnterior(p, false)}
+                            disabled={nlEnviando === p.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 rounded-lg transition-all shrink-0 disabled:opacity-50"
+                            title="Volta o processo para as pendências de NL"
+                          >
+                            <Undo2 size={14} /> Desfazer
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1929,6 +2015,8 @@ export function PatrimonioProcessos() {
                         if (sit === 'nao_aplica') return null;
                         const badge = sit === 'com_nl'
                           ? { label: `NL de incorporação ${p.nl_incorporacao}`, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+                          : sit === 'gestao_anterior'
+                          ? { label: 'Sem NL — gestão anterior', cls: 'bg-slate-50 text-slate-500 border-slate-200' }
                           : sit === 'aguardando'
                           ? { label: `Aguardando NL do SEAFIN · enviado em ${dataBrCurta(p.seafin_enviado_em)}`, cls: 'bg-amber-50 text-amber-700 border-amber-200' }
                           : { label: 'Enviar ao SEAFIN (NL de incorporação)', cls: 'bg-slate-50 text-slate-600 border-slate-200' };
@@ -2686,6 +2774,16 @@ export function PatrimonioProcessos() {
                           />
                         </div>
                       </div>
+                      <label className="flex items-start gap-2 text-xs text-amber-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={isReadOnly}
+                          className="mt-0.5 accent-amber-600"
+                          checked={formData.nl_gestao_anterior}
+                          onChange={e => setFormData({ ...formData, nl_gestao_anterior: e.target.checked })}
+                        />
+                        <span><strong>Sem NL — processo da gestão anterior.</strong> Não aparece como pendência de envio ou de cobrança ao SEAFIN.</span>
+                      </label>
                     </div>
                   )}
                 </div>
