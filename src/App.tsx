@@ -90,6 +90,7 @@ import Assinaturas from './pages/Assinaturas';
 import AssistenteValidacao from './pages/AssistenteValidacao';
 import AssistenteFAQ from './pages/AssistenteFAQ';
 import RegularizacaoImoveis from './pages/RegularizacaoImoveis';
+import AcompanhamentoSamPatrimonio from './pages/AcompanhamentoSamPatrimonio';
 import SelosExcelencia from './pages/SelosExcelencia';
 import PlanejamentoConjuntos from './pages/PlanejamentoConjuntos';
 import GestaoSupervisores from './pages/GestaoSupervisores';
@@ -214,6 +215,7 @@ const MENU_GROUPS: MenuGroup[] = [
       { id: 'planejamento-conjuntos', label: 'Planejamento de Conjuntos (Cadeira + Carteira)', icon: <Armchair size={20} className="text-blue-600" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'reforma-funap', label: 'Reforma FUNAP (Carteiras/Cadeiras)', icon: <Wrench size={20} className="text-green-600" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'educacao-patrimonial', label: 'Educação Patrimonial', icon: <ShieldAlert size={20} className="text-orange-500" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
+      { id: 'acompanhamento-sam', label: 'Acompanhamento SAM (Semanal)', icon: <ClipboardCheck size={20} className="text-blue-600" />, roles: ['regional_admin', 'supervisor', 'dirigente'] },
       { id: 'patrimonio', label: 'Processos Patrimônio', icon: <Package size={20} className="text-blue-500" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'aquisicao', label: 'Aquisição de Itens', icon: <ShoppingBag size={20} className="text-emerald-500" />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
       { id: 'remanejamento', label: 'Remanejamento', icon: <ArrowRightLeft size={20} />, roles: ['regional_admin', 'school_manager', 'supervisor', 'dirigente'] },
@@ -781,6 +783,7 @@ export default function App() {
       case 'demandas': return <Demanda />;
       case 'aquisicao': return <Aquisicao />;
       case 'patrimonio': return <PatrimonioProcessos />;
+      case 'acompanhamento-sam': return <AcompanhamentoSamPatrimonio />;
       case 'prioritarias': return <EscolasPrioritarias />;
       case 'elevadores': return <Elevador />;
       case 'obras': return <Obras />;

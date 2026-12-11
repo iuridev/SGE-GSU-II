@@ -461,3 +461,10 @@ entrypoint = "./functions/duvidas-escolas-enviar/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/duvidas-escolas-listar/index.ts"
+
+[functions.sam-patrimonio-semanal]
+enabled = true
+# Lê a planilha de respostas do formulário semanal do SAM Patrimônio (OneDrive).
+# O link fica só no secret SAM_PATRIMONIO_SEMANAL_URL; exige login + perfil da regional.
+verify_jwt = true
+entrypoint = "./functions/sam-patrimonio-semanal/index.ts"
