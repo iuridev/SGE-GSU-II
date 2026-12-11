@@ -1,0 +1,476 @@
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { supabase } from '../lib/supabase';
+import { normalizeForMatch, matchSchool, type SheetSchool } from '../lib/obrasSheet';
+import {
+  Loader2, RefreshCw, Search, ClipboardCheck, School, CalendarDays, AlertTriangle,
+  TrendingUp, TrendingDown, Minus, ChevronDown, ChevronRight, CheckCircle2, Clock,
+} from 'lucide-react';
+import {
+  ComposedChart, Bar, Line, BarChart, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
+} from 'recharts';
+
+// Acompanhamento semanal do SAM Patrimônio. As escolas respondem um formulário
+// (normalmente às quartas, mas pode ser em outro dia) com a situação de cada
+// etapa do processo. Os dados vêm da Edge Function sam-patrimonio-semanal, que
+// lê a planilha de respostas do OneDrive (link guardado só em secret).
+
+type Status = 'C' | 'I' | 'NA' | '';
+interface Resposta { id: string; escola: string; concluidoEm: string; data: string; valores: Status[] }
+interface Payload { etapas: string[]; respostas: Resposta[]; atualizadoEm: string }
+
+interface RespostaCalc extends Resposta {
+  completas: number;
+  aplicaveis: number;
+  pct: number;
+  etapaAtual: string | null; // primeira etapa aplicável ainda incompleta
+}
+
+type Situacao = 'em_dia' | 'atencao' | 'atrasada' | 'sem_resposta';
+
+interface EscolaResumo {
+  chave: string;
+  nome: string;
+  respostas: RespostaCalc[]; // ordem cronológica
+  ultima: RespostaCalc | null;
+  anterior: RespostaCalc | null;
+  dias: number | null;
+  situacao: Situacao;
+  porSemana: (RespostaCalc | null)[]; // alinhado a `semanas`
+}
+
+const N_SEMANAS = 8;
+const DIAS_SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+
+const SITUACAO_INFO: Record<Situacao, { label: string; cls: string }> = {
+  em_dia: { label: 'Em dia', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  atencao: { label: '8–14 dias', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  atrasada: { label: '+14 dias', cls: 'bg-red-50 text-red-700 border-red-200' },
+  sem_resposta: { label: 'Nunca respondeu', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
+};
+
+const STATUS_CELL: Record<Status, { txt: string; cls: string }> = {
+  C: { txt: 'Completo', cls: 'bg-emerald-100 text-emerald-800' },
+  I: { txt: 'Incompleto', cls: 'bg-amber-100 text-amber-800' },
+  NA: { txt: 'N/A', cls: 'bg-slate-100 text-slate-400' },
+  '': { txt: '—', cls: 'bg-white text-slate-300' },
+};
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const isoLocal = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dataLocal = (iso: string) => { const [y, m, d] = iso.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+const segundaDa = (d: Date) => { const r = new Date(d); r.setDate(r.getDate() + (r.getDay() === 0 ? -6 : 1 - r.getDay())); return r; };
+const fmtData = (iso: string) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—';
+const fmtCurta = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+const diaSemana = (iso: string) => DIAS_SEMANA[dataLocal(iso).getDay()];
+
+function calcular(r: Resposta, etapas: string[]): RespostaCalc {
+  const completas = r.valores.filter(v => v === 'C').length;
+  const aplicaveis = r.valores.filter(v => v === 'C' || v === 'I').length;
+  const iAtual = r.valores.findIndex(v => v === 'I');
+  return {
+    ...r,
+    completas,
+    aplicaveis,
+    pct: aplicaveis ? Math.round((completas / aplicaveis) * 100) : 100,
+    etapaAtual: iAtual >= 0 ? etapas[iAtual] ?? null : null,
+  };
+}
+
+function corPct(p: number) {
+  if (p >= 80) return 'bg-emerald-500';
+  if (p >= 50) return 'bg-lime-500';
+  if (p >= 25) return 'bg-amber-500';
+  return 'bg-red-500';
+}
+function corCelulaPct(p: number) {
+  if (p >= 80) return 'bg-emerald-100 text-emerald-800';
+  if (p >= 50) return 'bg-lime-100 text-lime-800';
+  if (p >= 25) return 'bg-amber-100 text-amber-800';
+  return 'bg-red-100 text-red-800';
+}
+
+export default function AcompanhamentoSamPatrimonio() {
+  const [dados, setDados] = useState<Payload | null>(null);
+  const [schools, setSchools] = useState<SheetSchool[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
+  const [busca, setBusca] = useState('');
+  const [filtroSituacao, setFiltroSituacao] = useState<Situacao | ''>('');
+  const [ordem, setOrdem] = useState<'nome' | 'ultima' | 'pct'>('ultima');
+  const [aberta, setAberta] = useState<string | null>(null);
+
+  const carregar = async (forcar = false) => {
+    setLoading(true);
+    setErro(null);
+    try {
+      const [fn, sc] = await Promise.all([
+        supabase.functions.invoke('sam-patrimonio-semanal', { body: { forcar } }),
+        (supabase as any).from('schools').select('id, name').order('name'),
+      ]);
+      if (fn.error) {
+        let msg = fn.error.message;
+        try { const b = await (fn.error as any).context?.json?.(); if (b?.error) msg = b.error; } catch { /* mantém msg */ }
+        throw new Error(msg);
+      }
+      if ((fn.data as any)?.error) throw new Error((fn.data as any).error);
+      setDados(fn.data as Payload);
+      setSchools(sc?.data || []);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { carregar(); }, []);
+
+  const etapas = dados?.etapas ?? [];
+  const hoje = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
+
+  // Últimas N semanas (segunda a domingo), da mais antiga para a atual.
+  const semanas = useMemo(() => {
+    const seg = segundaDa(hoje);
+    return Array.from({ length: N_SEMANAS }, (_, k) => {
+      const ini = new Date(seg); ini.setDate(seg.getDate() - (N_SEMANAS - 1 - k) * 7);
+      const fim = new Date(ini); fim.setDate(ini.getDate() + 6);
+      return { ini: isoLocal(ini), fim: isoLocal(fim), label: fmtCurta(isoLocal(ini)) };
+    });
+  }, [hoje]);
+
+  const escolas = useMemo<EscolaResumo[]>(() => {
+    if (!dados) return [];
+    const grupos = new Map<string, { nome: string; respostas: RespostaCalc[] }>();
+    for (const r of dados.respostas) {
+      const match = matchSchool(r.escola, schools);
+      const chave = match ? `id:${match.id}` : `nm:${normalizeForMatch(r.escola)}`;
+      if (!grupos.has(chave)) grupos.set(chave, { nome: match?.name ?? r.escola, respostas: [] });
+      grupos.get(chave)!.respostas.push(calcular(r, dados.etapas));
+    }
+    // Escolas cadastradas que nunca responderam.
+    for (const s of schools) {
+      if (!grupos.has(`id:${s.id}`)) grupos.set(`id:${s.id}`, { nome: s.name, respostas: [] });
+    }
+
+    return Array.from(grupos.entries()).map(([chave, g]) => {
+      const respostas = g.respostas.sort((a, b) => a.concluidoEm.localeCompare(b.concluidoEm));
+      const ultima = respostas[respostas.length - 1] ?? null;
+      const anterior = respostas[respostas.length - 2] ?? null;
+      const dias = ultima ? Math.round((hoje.getTime() - dataLocal(ultima.concluidoEm).getTime()) / 86400000) : null;
+      const situacao: Situacao = dias === null ? 'sem_resposta' : dias <= 7 ? 'em_dia' : dias <= 14 ? 'atencao' : 'atrasada';
+      const porSemana = semanas.map(w => {
+        const daSemana = respostas.filter(r => r.concluidoEm.slice(0, 10) >= w.ini && r.concluidoEm.slice(0, 10) <= w.fim);
+        return daSemana[daSemana.length - 1] ?? null;
+      });
+      return { chave, nome: g.nome, respostas, ultima, anterior, dias, situacao, porSemana };
+    });
+  }, [dados, schools, semanas, hoje]);
+
+  const comResposta = useMemo(() => escolas.filter(e => e.ultima), [escolas]);
+
+  const kpis = useMemo(() => {
+    const semanaAtual = semanas[semanas.length - 1];
+    const naSemana = comResposta.filter(e => e.ultima!.concluidoEm.slice(0, 10) >= semanaAtual.ini).length;
+    const media = comResposta.length ? Math.round(comResposta.reduce((s, e) => s + e.ultima!.pct, 0) / comResposta.length) : 0;
+    return {
+      responderam: comResposta.length,
+      total: escolas.length,
+      naSemana,
+      atrasadas: escolas.filter(e => e.situacao === 'atrasada' || e.situacao === 'atencao').length,
+      nunca: escolas.filter(e => e.situacao === 'sem_resposta').length,
+      media,
+      concluidas: comResposta.filter(e => e.ultima!.pct === 100).length,
+    };
+  }, [escolas, comResposta, semanas]);
+
+  // Evolução da rede: por semana, nº de respostas e média de conclusão
+  // considerando a última resposta de cada escola até o fim daquela semana.
+  const evolucao = useMemo(() => semanas.map(w => {
+    let soma = 0, n = 0, respostas = 0;
+    for (const e of comResposta) {
+      const ate = e.respostas.filter(r => r.concluidoEm.slice(0, 10) <= w.fim);
+      if (ate.length) { soma += ate[ate.length - 1].pct; n++; }
+      respostas += e.respostas.filter(r => r.concluidoEm.slice(0, 10) >= w.ini && r.concluidoEm.slice(0, 10) <= w.fim).length;
+    }
+    return { semana: w.label, respostas, media: n ? Math.round(soma / n) : null };
+  }), [semanas, comResposta]);
+
+  // Situação de cada etapa na última resposta de cada escola.
+  const porEtapa = useMemo(() => etapas.map((et, i) => {
+    const c = { etapa: et, Completo: 0, Incompleto: 0, 'Não se aplica': 0 };
+    for (const e of comResposta) {
+      const v = e.ultima!.valores[i];
+      if (v === 'C') c.Completo++; else if (v === 'I') c.Incompleto++; else if (v === 'NA') c['Não se aplica']++;
+    }
+    return c;
+  }), [etapas, comResposta]);
+
+  const lista = useMemo(() => {
+    const q = normalizeForMatch(busca);
+    const l = escolas.filter(e =>
+      (!q || normalizeForMatch(e.nome).includes(q)) && (!filtroSituacao || e.situacao === filtroSituacao));
+    return l.sort((a, b) => {
+      if (ordem === 'nome') return a.nome.localeCompare(b.nome);
+      if (ordem === 'pct') return (a.ultima?.pct ?? -1) - (b.ultima?.pct ?? -1) || a.nome.localeCompare(b.nome);
+      // 'ultima': quem está há mais tempo sem responder primeiro.
+      return (b.dias ?? 9999) - (a.dias ?? 9999) || a.nome.localeCompare(b.nome);
+    });
+  }, [escolas, busca, filtroSituacao, ordem]);
+
+  if (loading && !dados) {
+    return (
+      <div className="flex items-center justify-center h-64 text-slate-500 gap-2">
+        <Loader2 className="animate-spin" size={20} /> Carregando respostas do formulário…
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+            <ClipboardCheck className="text-blue-600" size={28} />
+            Acompanhamento SAM Patrimônio (Semanal)
+          </h1>
+          <p className="text-slate-500 text-sm mt-1">
+            Etapa do processo em que cada escola está, conforme o formulário semanal (normalmente às quartas)
+            {dados?.atualizadoEm && <> · lido em {new Date(dados.atualizadoEm).toLocaleString('pt-BR')}</>}
+          </p>
+        </div>
+        <button
+          onClick={() => carregar(true)}
+          disabled={loading}
+          className="flex items-center gap-2 px-3 py-2 text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors text-sm disabled:opacity-50"
+        >
+          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+          Atualizar
+        </button>
+      </div>
+
+      {erro && (
+        <div className="p-4 rounded-xl border border-red-200 bg-red-50 text-red-700 text-sm flex items-start gap-2">
+          <AlertTriangle size={18} className="shrink-0 mt-0.5" /> {erro}
+        </div>
+      )}
+
+      {dados && (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+            {[
+              { label: 'Escolas que já responderam', value: `${kpis.responderam}/${kpis.total}`, icon: <School size={20} className="text-violet-600" />, bg: 'bg-violet-50' },
+              { label: 'Responderam nesta semana', value: kpis.naSemana, icon: <CalendarDays size={20} className="text-emerald-600" />, bg: 'bg-emerald-50' },
+              { label: 'Sem resposta há +7 dias', value: kpis.atrasadas, icon: <Clock size={20} className="text-amber-600" />, bg: 'bg-amber-50' },
+              { label: 'Conclusão média', value: `${kpis.media}%`, icon: <TrendingUp size={20} className="text-blue-600" />, bg: 'bg-blue-50' },
+              { label: 'Todas etapas concluídas', value: kpis.concluidas, icon: <CheckCircle2 size={20} className="text-teal-600" />, bg: 'bg-teal-50' },
+            ].map(c => (
+              <div key={c.label} className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
+                <div className="flex items-center gap-3">
+                  <div className={`p-2 rounded-lg ${c.bg}`}>{c.icon}</div>
+                  <div>
+                    <p className="text-2xl font-bold text-slate-800">{c.value}</p>
+                    <p className="text-xs text-slate-500">{c.label}</p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
+              <h2 className="font-semibold text-slate-700 mb-1">Evolução semanal da rede</h2>
+              <p className="text-xs text-slate-400 mb-3">Barras: respostas recebidas na semana · Linha: conclusão média (última resposta de cada escola até a semana)</p>
+              <ResponsiveContainer width="100%" height={260}>
+                <ComposedChart data={evolucao}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                  <XAxis dataKey="semana" tick={{ fontSize: 11 }} />
+                  <YAxis yAxisId="r" allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <YAxis yAxisId="p" orientation="right" domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
+                  <Tooltip formatter={(v: any, n: any) => (n === 'Conclusão média' ? `${v}%` : v)} labelFormatter={l => `Semana de ${l}`} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar yAxisId="r" dataKey="respostas" name="Respostas" fill="#93c5fd" radius={[4, 4, 0, 0]} />
+                  <Line yAxisId="p" dataKey="media" name="Conclusão média" stroke="#2563eb" strokeWidth={2} connectNulls dot={{ r: 3 }} />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
+              <h2 className="font-semibold text-slate-700 mb-1">Situação por etapa</h2>
+              <p className="text-xs text-slate-400 mb-3">Última resposta de cada escola</p>
+              <ResponsiveContainer width="100%" height={Math.max(260, etapas.length * 22)}>
+                <BarChart data={porEtapa} layout="vertical" margin={{ left: 10 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                  <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <YAxis type="category" dataKey="etapa" width={190} tick={{ fontSize: 9 }} interval={0} />
+                  <Tooltip />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="Completo" stackId="a" fill="#10b981" />
+                  <Bar dataKey="Incompleto" stackId="a" fill="#f59e0b" />
+                  <Bar dataKey="Não se aplica" stackId="a" fill="#cbd5e1" />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-100 shadow-sm">
+            <div className="p-4 border-b border-slate-100 flex flex-wrap gap-3 items-center">
+              <h2 className="font-semibold text-slate-700 mr-auto">Situação por escola</h2>
+              <div className="relative">
+                <Search size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={busca}
+                  onChange={e => setBusca(e.target.value)}
+                  placeholder="Buscar escola…"
+                  className="pl-8 pr-3 py-2 border border-slate-200 rounded-lg text-sm w-56"
+                />
+              </div>
+              <select value={filtroSituacao} onChange={e => setFiltroSituacao(e.target.value as Situacao | '')} className="px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                <option value="">Todas as situações</option>
+                <option value="em_dia">Em dia (≤ 7 dias)</option>
+                <option value="atencao">Sem resposta 8–14 dias</option>
+                <option value="atrasada">Sem resposta +14 dias</option>
+                <option value="sem_resposta">Nunca respondeu ({kpis.nunca})</option>
+              </select>
+              <select value={ordem} onChange={e => setOrdem(e.target.value as typeof ordem)} className="px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                <option value="ultima">Mais tempo sem responder</option>
+                <option value="pct">Menor % de conclusão</option>
+                <option value="nome">Nome</option>
+              </select>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-slate-500 text-xs uppercase">
+                  <tr>
+                    <th className="text-left px-4 py-2">Escola</th>
+                    <th className="text-left px-3 py-2">Última resposta</th>
+                    <th className="text-left px-3 py-2">Etapa atual</th>
+                    <th className="text-left px-3 py-2 w-40">Conclusão</th>
+                    <th className="text-center px-2 py-2">Variação</th>
+                    {semanas.map(w => (
+                      <th key={w.ini} className="text-center px-1 py-2 font-medium normal-case" title={`Semana de ${fmtData(w.ini)} a ${fmtData(w.fim)}`}>{w.label}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {lista.map(e => {
+                    const delta = e.ultima && e.anterior ? e.ultima.pct - e.anterior.pct : null;
+                    const expandida = aberta === e.chave;
+                    return (
+                      <Fragment key={e.chave}>
+                        <tr
+                          className={`border-t border-slate-100 ${e.ultima ? 'cursor-pointer hover:bg-slate-50' : ''} ${expandida ? 'bg-blue-50/40' : ''}`}
+                          onClick={() => e.ultima && setAberta(expandida ? null : e.chave)}
+                        >
+                          <td className="px-4 py-2.5 font-medium text-slate-700">
+                            <div className="flex items-center gap-1.5">
+                              {e.ultima ? (expandida ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : <span className="w-3.5" />}
+                              {e.nome}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            {e.ultima ? (
+                              <div>
+                                <span className="text-slate-700">{fmtData(e.ultima.concluidoEm)}</span>
+                                <span className="text-slate-400 text-xs"> ({diaSemana(e.ultima.concluidoEm)})</span>
+                              </div>
+                            ) : null}
+                            <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${SITUACAO_INFO[e.situacao].cls}`}>
+                              {e.dias === null ? SITUACAO_INFO.sem_resposta.label : e.dias === 0 ? 'hoje' : `há ${e.dias} dia${e.dias > 1 ? 's' : ''}`}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-xs text-slate-600 max-w-[220px]">
+                            {e.ultima ? (e.ultima.etapaAtual ?? <span className="text-emerald-700 font-semibold">Todas concluídas</span>) : '—'}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            {e.ultima && (
+                              <div className="flex items-center gap-2">
+                                <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                                  <div className={`h-full ${corPct(e.ultima.pct)}`} style={{ width: `${e.ultima.pct}%` }} />
+                                </div>
+                                <span className="text-xs font-semibold text-slate-700 w-16 text-right">
+                                  {e.ultima.pct}% <span className="text-slate-400 font-normal">{e.ultima.completas}/{e.ultima.aplicaveis}</span>
+                                </span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2.5 text-center">
+                            {delta === null ? <span className="text-slate-300">—</span> : delta > 0 ? (
+                              <span className="inline-flex items-center gap-0.5 text-emerald-600 text-xs font-semibold"><TrendingUp size={14} />+{delta}</span>
+                            ) : delta < 0 ? (
+                              <span className="inline-flex items-center gap-0.5 text-red-600 text-xs font-semibold"><TrendingDown size={14} />{delta}</span>
+                            ) : (
+                              <span className="inline-flex items-center text-slate-400"><Minus size={14} /></span>
+                            )}
+                          </td>
+                          {e.porSemana.map((r, i) => (
+                            <td key={semanas[i].ini} className="px-1 py-2.5 text-center">
+                              {r ? (
+                                <span
+                                  className={`inline-block min-w-[38px] px-1 py-0.5 rounded text-[11px] font-semibold ${corCelulaPct(r.pct)}`}
+                                  title={`Respondeu em ${fmtData(r.concluidoEm)} (${diaSemana(r.concluidoEm)}) · ${r.completas}/${r.aplicaveis} etapas`}
+                                >
+                                  {r.pct}%
+                                </span>
+                              ) : (
+                                <span className="inline-block min-w-[38px] py-0.5 rounded text-[11px] text-slate-300 bg-slate-50" title="Não respondeu nesta semana">—</span>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                        {expandida && (
+                          <tr className="bg-slate-50/60">
+                            <td colSpan={5 + semanas.length} className="px-4 py-3">
+                              <p className="text-xs text-slate-500 mb-2">Histórico de respostas da escola ({e.respostas.length})</p>
+                              <div className="overflow-x-auto">
+                                <table className="text-[11px] border-separate border-spacing-0.5">
+                                  <thead>
+                                    <tr>
+                                      <th className="text-left px-2 py-1 text-slate-500 font-medium">Etapa</th>
+                                      {e.respostas.map(r => (
+                                        <th key={r.id} className="px-2 py-1 text-slate-500 font-medium whitespace-nowrap">
+                                          {fmtCurta(r.concluidoEm)} <span className="text-slate-400">({diaSemana(r.concluidoEm)})</span>
+                                        </th>
+                                      ))}
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {etapas.map((et, i) => (
+                                      <tr key={et}>
+                                        <td className="px-2 py-1 text-slate-600 whitespace-nowrap">{et}</td>
+                                        {e.respostas.map(r => {
+                                          const s = STATUS_CELL[r.valores[i] ?? ''];
+                                          return <td key={r.id} className={`px-2 py-1 text-center rounded ${s.cls}`}>{s.txt}</td>;
+                                        })}
+                                      </tr>
+                                    ))}
+                                    <tr>
+                                      <td className="px-2 py-1 font-semibold text-slate-700">Conclusão</td>
+                                      {e.respostas.map(r => (
+                                        <td key={r.id} className="px-2 py-1 text-center font-semibold text-slate-700">{r.pct}%</td>
+                                      ))}
+                                    </tr>
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                  {!lista.length && (
+                    <tr><td colSpan={5 + semanas.length} className="px-4 py-8 text-center text-slate-400">Nenhuma escola encontrada.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <p className="px-4 py-3 text-xs text-slate-400 border-t border-slate-100">
+              Conclusão = etapas completas ÷ etapas aplicáveis (exclui "Não se aplica"). Etapa atual = primeira etapa ainda incompleta, na ordem do formulário.
+              Semanas de segunda a domingo; se a escola respondeu mais de uma vez na semana, vale a última resposta.
+            </p>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
