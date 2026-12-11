@@ -98,15 +98,22 @@ export default function AcompanhamentoSamPatrimonio() {
   const [filtroSituacao, setFiltroSituacao] = useState<Situacao | ''>('');
   const [ordem, setOrdem] = useState<'nome' | 'ultima' | 'pct'>('ultima');
   const [aberta, setAberta] = useState<string | null>(null);
+  // school_manager vê só a própria escola (a edge function já filtra as respostas).
+  const [minhaEscolaId, setMinhaEscolaId] = useState<string | null>(null);
+  const ehEscola = minhaEscolaId !== null;
 
   const carregar = async (forcar = false) => {
     setLoading(true);
     setErro(null);
     try {
-      const [fn, sc] = await Promise.all([
+      const { data: { user } } = await supabase.auth.getUser();
+      const [fn, sc, pf] = await Promise.all([
         supabase.functions.invoke('sam-patrimonio-semanal', { body: { forcar } }),
         (supabase as any).from('schools').select('id, name').order('name'),
+        user ? (supabase as any).from('profiles').select('role, school_id').eq('id', user.id).single() : Promise.resolve({ data: null }),
       ]);
+      const perfil = pf?.data;
+      setMinhaEscolaId(perfil?.role === 'school_manager' && perfil.school_id ? String(perfil.school_id) : null);
       if (fn.error) {
         let msg = fn.error.message;
         try { const b = await (fn.error as any).context?.json?.(); if (b?.error) msg = b.error; } catch { /* mantém msg */ }
@@ -148,6 +155,7 @@ export default function AcompanhamentoSamPatrimonio() {
     }
     // Escolas cadastradas que nunca responderam.
     for (const s of schools) {
+      if (ehEscola && String(s.id) !== minhaEscolaId) continue;
       if (!grupos.has(`id:${s.id}`)) grupos.set(`id:${s.id}`, { nome: s.name, respostas: [] });
     }
 
@@ -163,7 +171,7 @@ export default function AcompanhamentoSamPatrimonio() {
       });
       return { chave, nome: g.nome, respostas, ultima, anterior, dias, situacao, porSemana };
     });
-  }, [dados, schools, semanas, hoje]);
+  }, [dados, schools, semanas, hoje, ehEscola, minhaEscolaId]);
 
   const comResposta = useMemo(() => escolas.filter(e => e.ultima), [escolas]);
 
@@ -216,6 +224,9 @@ export default function AcompanhamentoSamPatrimonio() {
     });
   }, [escolas, busca, filtroSituacao, ordem]);
 
+  const minha = ehEscola ? escolas[0] ?? null : null;
+  useEffect(() => { if (minha?.ultima) setAberta(minha.chave); }, [minha?.chave, minha?.ultima]);
+
   if (loading && !dados) {
     return (
       <div className="flex items-center justify-center h-64 text-slate-500 gap-2">
@@ -233,7 +244,9 @@ export default function AcompanhamentoSamPatrimonio() {
             Acompanhamento SAM Patrimônio (Semanal)
           </h1>
           <p className="text-slate-500 text-sm mt-1">
-            Etapa do processo em que cada escola está, conforme o formulário semanal (normalmente às quartas)
+            {ehEscola
+              ? 'Evolução da sua escola nas etapas do processo, conforme o formulário semanal (normalmente às quartas)'
+              : 'Etapa do processo em que cada escola está, conforme o formulário semanal (normalmente às quartas)'}
             {dados?.atualizadoEm && <> · lido em {new Date(dados.atualizadoEm).toLocaleString('pt-BR')}</>}
           </p>
         </div>
@@ -256,13 +269,19 @@ export default function AcompanhamentoSamPatrimonio() {
       {dados && (
         <>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-            {[
+            {(ehEscola ? [
+              { label: 'Última resposta', value: minha?.ultima ? fmtData(minha.ultima.concluidoEm) : '—', icon: <CalendarDays size={20} className="text-emerald-600" />, bg: 'bg-emerald-50' },
+              { label: 'Dias desde a última resposta', value: minha?.dias ?? '—', icon: <Clock size={20} className="text-amber-600" />, bg: 'bg-amber-50' },
+              { label: 'Conclusão atual', value: minha?.ultima ? `${minha.ultima.pct}%` : '—', icon: <TrendingUp size={20} className="text-blue-600" />, bg: 'bg-blue-50' },
+              { label: 'Etapas concluídas', value: minha?.ultima ? `${minha.ultima.completas}/${minha.ultima.aplicaveis}` : '—', icon: <CheckCircle2 size={20} className="text-teal-600" />, bg: 'bg-teal-50' },
+              { label: 'Respostas enviadas', value: minha?.respostas.length ?? 0, icon: <School size={20} className="text-violet-600" />, bg: 'bg-violet-50' },
+            ] : [
               { label: 'Escolas que já responderam', value: `${kpis.responderam}/${kpis.total}`, icon: <School size={20} className="text-violet-600" />, bg: 'bg-violet-50' },
               { label: 'Responderam nesta semana', value: kpis.naSemana, icon: <CalendarDays size={20} className="text-emerald-600" />, bg: 'bg-emerald-50' },
               { label: 'Sem resposta há +7 dias', value: kpis.atrasadas, icon: <Clock size={20} className="text-amber-600" />, bg: 'bg-amber-50' },
               { label: 'Conclusão média', value: `${kpis.media}%`, icon: <TrendingUp size={20} className="text-blue-600" />, bg: 'bg-blue-50' },
               { label: 'Todas etapas concluídas', value: kpis.concluidas, icon: <CheckCircle2 size={20} className="text-teal-600" />, bg: 'bg-teal-50' },
-            ].map(c => (
+            ]).map(c => (
               <div key={c.label} className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
                 <div className="flex items-center gap-3">
                   <div className={`p-2 rounded-lg ${c.bg}`}>{c.icon}</div>
@@ -277,25 +296,29 @@ export default function AcompanhamentoSamPatrimonio() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
-              <h2 className="font-semibold text-slate-700 mb-1">Evolução semanal da rede</h2>
-              <p className="text-xs text-slate-400 mb-3">Barras: respostas recebidas na semana · Linha: conclusão média (última resposta de cada escola até a semana)</p>
+              <h2 className="font-semibold text-slate-700 mb-1">{ehEscola ? 'Evolução semanal da escola' : 'Evolução semanal da rede'}</h2>
+              <p className="text-xs text-slate-400 mb-3">
+                {ehEscola
+                  ? 'Barras: respostas enviadas na semana · Linha: % de conclusão (última resposta até a semana)'
+                  : 'Barras: respostas recebidas na semana · Linha: conclusão média (última resposta de cada escola até a semana)'}
+              </p>
               <ResponsiveContainer width="100%" height={260}>
                 <ComposedChart data={evolucao}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                   <XAxis dataKey="semana" tick={{ fontSize: 11 }} />
                   <YAxis yAxisId="r" allowDecimals={false} tick={{ fontSize: 11 }} />
                   <YAxis yAxisId="p" orientation="right" domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
-                  <Tooltip formatter={(v: any, n: any) => (n === 'Conclusão média' ? `${v}%` : v)} labelFormatter={l => `Semana de ${l}`} />
+                  <Tooltip formatter={(v: any, n: any) => (String(n).startsWith('Conclusão') ? `${v}%` : v)} labelFormatter={l => `Semana de ${l}`} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   <Bar yAxisId="r" dataKey="respostas" name="Respostas" fill="#93c5fd" radius={[4, 4, 0, 0]} />
-                  <Line yAxisId="p" dataKey="media" name="Conclusão média" stroke="#2563eb" strokeWidth={2} connectNulls dot={{ r: 3 }} />
+                  <Line yAxisId="p" dataKey="media" name={ehEscola ? 'Conclusão' : 'Conclusão média'} stroke="#2563eb" strokeWidth={2} connectNulls dot={{ r: 3 }} />
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
 
             <div className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
               <h2 className="font-semibold text-slate-700 mb-1">Situação por etapa</h2>
-              <p className="text-xs text-slate-400 mb-3">Última resposta de cada escola</p>
+              <p className="text-xs text-slate-400 mb-3">{ehEscola ? 'Última resposta da escola' : 'Última resposta de cada escola'}</p>
               <ResponsiveContainer width="100%" height={Math.max(260, etapas.length * 22)}>
                 <BarChart data={porEtapa} layout="vertical" margin={{ left: 10 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
@@ -313,7 +336,8 @@ export default function AcompanhamentoSamPatrimonio() {
 
           <div className="bg-white rounded-xl border border-slate-100 shadow-sm">
             <div className="p-4 border-b border-slate-100 flex flex-wrap gap-3 items-center">
-              <h2 className="font-semibold text-slate-700 mr-auto">Situação por escola</h2>
+              <h2 className="font-semibold text-slate-700 mr-auto">{ehEscola ? 'Sua escola' : 'Situação por escola'}</h2>
+              {!ehEscola && (<>
               <div className="relative">
                 <Search size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
@@ -335,6 +359,7 @@ export default function AcompanhamentoSamPatrimonio() {
                 <option value="pct">Menor % de conclusão</option>
                 <option value="nome">Nome</option>
               </select>
+              </>)}
             </div>
 
             <div className="overflow-x-auto">

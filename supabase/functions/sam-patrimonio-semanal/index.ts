@@ -13,9 +13,11 @@ import { getCorsHeaders } from '../_shared/cors.ts'
 // secret SAM_PATRIMONIO_SEMANAL_URL, lê TODAS as abas (a aba corrente e as
 // abas de arquivo, ex. "12-11-2026"), remove duplicadas por Id e devolve JSON.
 //
-// Segurança: verify_jwt + checagem de perfil; só lê, nunca grava.
+// Segurança: verify_jwt + checagem de perfil; só lê, nunca grava. A escola
+// (school_manager) recebe apenas as respostas da própria escola — o filtro é
+// feito aqui, para os dados das demais escolas nem chegarem ao navegador.
 
-const PERFIS_PERMITIDOS = ['regional_admin', 'manage_admin', 'admin', 'supervisor', 'dirigente']
+const PERFIS_PERMITIDOS = ['regional_admin', 'manage_admin', 'admin', 'supervisor', 'dirigente', 'school_manager']
 const MAX_BYTES = 15 * 1024 * 1024
 const CACHE_TTL_MS = 2 * 60 * 1000
 
@@ -28,7 +30,19 @@ interface Resposta {
   valores: Status[]
 }
 
-let cache: { em: number; payload: unknown } | null = null
+let cache: { em: number; payload: { etapas: string[]; respostas: Resposta[]; atualizadoEm: string } } | null = null
+
+// Mesmo casamento de nome usado no front (src/lib/obrasSheet.ts): exato
+// primeiro, depois "um contém o outro".
+const normEscola = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/\be\.?\s*e\.?\s*/gi, '').replace(/escola\s+estadual\s*/gi, '')
+  .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
+
+function idDaEscola(nome: string, escolas: { id: string; n: string }[]): string | null {
+  const n = normEscola(nome)
+  if (!n) return null
+  return (escolas.find(e => e.n === n) ?? escolas.find(e => e.n.includes(n) || n.includes(e.n)))?.id ?? null
+}
 
 function urlDownload(link: string): string {
   // Link de compartilhamento "https://<tenant>-my.sharepoint.com/:x:/g/personal/<user>/<token>"
@@ -140,13 +154,25 @@ Deno.serve(async (req) => {
     )
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return json({ error: 'Não autenticado.' }, 401)
-    const { data: perfil } = await supabase.from('profiles').select('role').eq('id', user.id).single()
+    const { data: perfil } = await supabase.from('profiles').select('role, school_id').eq('id', user.id).single()
     if (!perfil || !PERFIS_PERMITIDOS.includes(String(perfil.role))) {
       return json({ error: 'Acesso restrito.' }, 403)
     }
 
+    const ehEscola = perfil.role === 'school_manager'
+    if (ehEscola && !perfil.school_id) return json({ error: 'Seu usuário não está vinculado a uma escola.' }, 403)
+
+    // A escola só recebe as próprias respostas.
+    const responder = async (payload: NonNullable<typeof cache>['payload']) => {
+      if (!ehEscola) return json(payload)
+      const { data: lista } = await supabase.from('schools').select('id, name')
+      const escolas = (lista ?? []).map((e: { id: string; name: string }) => ({ id: String(e.id), n: normEscola(e.name ?? '') }))
+      const minha = String(perfil.school_id)
+      return json({ ...payload, respostas: payload.respostas.filter(r => idDaEscola(r.escola, escolas) === minha) })
+    }
+
     const { forcar } = await req.json().catch(() => ({ forcar: false }))
-    if (!forcar && cache && Date.now() - cache.em < CACHE_TTL_MS) return json(cache.payload)
+    if (!forcar && cache && Date.now() - cache.em < CACHE_TTL_MS) return responder(cache.payload)
 
     const link = Deno.env.get('SAM_PATRIMONIO_SEMANAL_URL') ?? ''
     if (!link) return json({ error: 'Planilha não configurada (secret SAM_PATRIMONIO_SEMANAL_URL).' }, 500)
@@ -163,7 +189,7 @@ Deno.serve(async (req) => {
 
     const payload = { ...lerPlanilha(bytes), atualizadoEm: new Date().toISOString() }
     cache = { em: Date.now(), payload }
-    return json(payload)
+    return responder(payload)
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }
