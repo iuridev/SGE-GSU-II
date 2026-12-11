@@ -1,5 +1,6 @@
-// Modelos do manual CEPAT "Arrolamento de Material Excedente e/ou Inservível –
-// Doação para APM" (jul/2017), adaptados ao SEI e à URE Guarulhos Sul.
+// Modelos do fluxograma "Doação de Material Inservível e/ou Excedente à APM"
+// da Divisão de Patrimônio – DPAT (portal DACEPAT), adaptados ao SEI e à URE
+// Guarulhos Sul. A versão anterior seguia o manual CEPAT de jul/2017.
 // A mesma definição em blocos alimenta a prévia na tela, o texto copiado, o
 // .docx (lib docx) e o PDF com campos editáveis (pdf-lib / AcroForm).
 import {
@@ -14,6 +15,11 @@ export const URE = 'Unidade Regional de Ensino Guarulhos Sul';
 export const DIRIGENTE = 'Coordenadora Geral – Dirigente Regional de Ensino';
 export const ASSUNTO = 'Arrolamento de Material Inservível e/ou Excedente, com base na Resolução SE 41/00';
 export const BRASAO_URL = `${import.meta.env.BASE_URL}brasao-sp.png`;
+
+// Fontes oficiais (DPAT)
+export const DPAT_FLUXO_URL = 'https://sites.google.com/servidor.educacao.sp.gov.br/dacepat/manuais-e-arquivos-%C3%BAteis/fluxogramas/fluxogramas-mobiliario/doa%C3%A7%C3%A3o-a-associa%C3%A7%C3%A3o-de-pais-e-mestres-apm';
+export const DPAT_FLUXO_PDF_URL = 'https://drive.google.com/file/d/1uaVhALotlvU2_NzSWLQNAuwqVTq2DbNA/view?usp=sharing';
+const drive = (id: string) => `https://drive.google.com/file/d/${id}/view?usp=sharing`;
 
 export type Alinh = 'left' | 'center' | 'right' | 'justify';
 
@@ -30,25 +36,34 @@ export interface Modelo {
   n: number;
   titulo: string;
   etapa: string;
+  /** Quem elabora o documento */
+  quem: 'Escola' | 'URE';
   tipo: string;
   assina: string;
   arquivo: string;
+  /** Modelo original publicado pela DPAT */
+  original: string;
   blocos?: Bloco[];
   mapa?: boolean;
 }
 
-const CAB_INFO = (interessado = 'E.E. [NOME DA ESCOLA]') =>
-  `INFORMAÇÃO Nº: [Nº]/[ANO]\nPROCESSO SEI Nº [Nº DO PROCESSO]\nINTERESSADO: ${interessado}\nASSUNTO: ${ASSUNTO}`;
+const CAB_INFO = (interessado = 'E.E. [NOME DA ESCOLA]', rotulo = 'INFORMAÇÃO') =>
+  `${rotulo} Nº: [Nº]/[ANO]\nPROCESSO SEI Nº [Nº DO PROCESSO]\nINTERESSADO: ${interessado}\nASSUNTO: ${ASSUNTO}`;
+const CAB_DESPACHO = `PROCESSO SEI Nº [Nº DO PROCESSO]\nINTERESSADO: E.E. [NOME DA ESCOLA]\nASSUNTO: ${ASSUNTO}`;
+const CAB_URE: Bloco = { t: 'cab-oficial', linhas: ['Secretaria de Estado da Educação', URE] };
+const ASS_DIRIGENTE = `[NOME DA DIRIGENTE]\n${DIRIGENTE}`;
 
 export const MODELOS: Modelo[] = [
   {
-    n: 1, titulo: 'Mapa de arrolamento', etapa: '1ª etapa', arquivo: 'Modelo-01-Mapa-de-Arrolamento',
+    n: 1, titulo: 'Mapa de arrolamento', etapa: '1ª etapa', quem: 'Escola', arquivo: 'Modelo-01-Mapa-de-Arrolamento',
     tipo: 'Tabela incluída no processo SEI', assina: 'Diretor (na escola) e 3 membros da EAMEX (na URE)',
+    original: drive('1y6t__C_snKbiI2Ca1Dn1tavkwOceiKRH'),
     mapa: true,
   },
   {
-    n: 2, titulo: 'Informação do Diretor', etapa: '1ª etapa', arquivo: 'Modelo-02-Informacao-do-Diretor',
+    n: 2, titulo: 'Informação do Diretor', etapa: '1ª etapa', quem: 'Escola', arquivo: 'Modelo-02-Informacao-do-Diretor',
     tipo: 'Documento “Informação” criado no SEI', assina: 'Diretor da escola',
+    original: drive('1s6gQT19LygOAfeO4EpNOY4o2uVCZlyQf'),
     blocos: [
       {
         t: 'cab-oficial',
@@ -58,19 +73,20 @@ export const MODELOS: Modelo[] = [
       { t: 'par', texto: 'Informação nº [Nº]/[ANO]\nProcesso SEI nº [Nº DO PROCESSO]' },
       {
         t: 'par', recuo: true, alinh: 'justify',
-        texto: 'Encaminho relação de material considerado excedente e/ou inservível por esta Unidade Escolar, e face a solicitação de doação formulada pela Associação de Pais e Mestres - APM, documento anexo, com base no Decreto 40.645, de 31/01/96, publicado no DOE em 1º/02/96 e na Resolução SE 41, de 26 de abril de 2000, publicado no DOE em 27/04/2000, esta Direção nada tem a opor, uma vez que o referido material foi verificado e analisado pelos membros do Conselho de Escola, conforme Deliberação do Conselho (anexo).',
+        texto: 'Encaminho relação de material considerado excedente e/ou inservível por esta Unidade Escolar, e face a solicitação de doação formulada pela Associação de Pais e Mestres - APM, documento anexo, com base no Decreto 40.645, de 31/01/96, publicado no DOE em 1º/02/96 e na Resolução SE 41, de 26 de abril de 2000, publicado no DOE em 27/04/2000, esta Unidade nada tem a opor, uma vez que o referido material foi verificado e analisado pelos membros do Conselho de Escola, conforme Deliberação do Conselho (anexo).',
       },
       {
         t: 'par', recuo: true, alinh: 'justify',
-        texto: `Isto posto, submetemos o assunto à apreciação da Senhora ${DIRIGENTE}, por intermédio da SEFISC-SGU, para manifestação da Equipe de Apoio de Material Excedente - EAMEX, da Supervisão de Ensino e do Serviço de Obras e Manutenção Escolar - SEOM / Seção de Fiscalização - SEFISC, e em não havendo impedimento legal, à sua deliberação.`,
+        texto: `Isto posto, submetemos o assunto à apreciação da Senhora ${DIRIGENTE}, através do Serviço de Administração e Finanças – SEAFIN, para manifestação do Setor de Fiscalização – SEFISC, da Equipe de Apoio de Material Excedente – EAMEX e da Supervisão de Ensino, e em não havendo impedimento legal, à sua deliberação.`,
       },
       { t: 'par', texto: 'Guarulhos, [DATA].' },
       { t: 'par', texto: 'Nome: [NOME DO DIRETOR]\nRG: [Nº DO RG]\nDiretor(a) da Escola' },
     ],
   },
   {
-    n: 3, titulo: 'Ofício da APM solicitando a doação', etapa: '1ª etapa', arquivo: 'Modelo-03-Oficio-da-APM',
+    n: 3, titulo: 'Ofício da APM solicitando a doação', etapa: '1ª etapa', quem: 'Escola', arquivo: 'Modelo-03-Oficio-da-APM',
     tipo: 'Documento externo em papel timbrado da APM', assina: 'Diretor Executivo da APM',
+    original: drive('1g6dN4hwgaX16n7UfS-zC6EUeLp8mwu4_'),
     blocos: [
       { t: 'par', texto: '[PAPEL TIMBRADO DA APM]\nAssunto: Solicita Doação de Materiais Inservíveis' },
       { t: 'par', texto: 'Senhora Dirigente,' },
@@ -85,8 +101,9 @@ export const MODELOS: Modelo[] = [
     ],
   },
   {
-    n: 4, titulo: 'Ata de deliberação do Conselho de Escola', etapa: '1ª etapa', arquivo: 'Modelo-04-Ata-do-Conselho-de-Escola',
+    n: 4, titulo: 'Ata de deliberação do Conselho de Escola', etapa: '1ª etapa', quem: 'Escola', arquivo: 'Modelo-04-Ata-do-Conselho-de-Escola',
     tipo: 'Documento externo (ata)', assina: 'Secretário “ad hoc” e membros do Conselho, com visto do Diretor',
+    original: drive('1gptW7BXx2zSjW9TK1oHlUPCkR_lFfjQ4'),
     blocos: [
       { t: 'titulo', texto: 'APRESENTAÇÃO E DELIBERAÇÃO DO CONSELHO DE ESCOLA\nSOBRE OS MATERIAIS INSERVÍVEIS' },
       { t: 'par', texto: 'Deliberação do Conselho de Escola sobre os materiais inservíveis que se encontram sem condições de recuperação.' },
@@ -100,8 +117,92 @@ export const MODELOS: Modelo[] = [
     ],
   },
   {
-    n: 10, titulo: 'Ata da APM de recebimento da doação', etapa: '3ª etapa', arquivo: 'Modelo-10-Ata-da-APM',
+    n: 5, titulo: 'Informação da EAMEX', etapa: '2ª etapa', quem: 'URE', arquivo: 'Modelo-05-Informacao-EAMEX',
+    tipo: 'Documento “Informação” criado no SEI', assina: '3 membros da EAMEX',
+    original: drive('10pVxOABxKO6dUvPHwd1WMWohHcgCSSfF'),
+    blocos: [
+      CAB_URE,
+      { t: 'par', texto: CAB_INFO(undefined, 'INFORMAÇÃO EAMEX') },
+      {
+        t: 'par', recuo: true, alinh: 'justify',
+        texto: 'A Associação de Pais e Mestres da E.E. [NOME DA ESCOLA], Município de Guarulhos, com base no Decreto 40.645, de 31/01/96, publicado no DOE em 1º/02/96 e na Resolução SE 41, de 26 de abril de 2000, publicado no DOE em 27/04/2000, solicita a doação do material inservível existente na Unidade Escolar acima citada, conforme mapa de arrolamento e registro da Ata do Conselho de Escola.',
+      },
+      { t: 'par', recuo: true, alinh: 'justify', texto: 'Esta Equipe de Apoio de Material Excedente efetuou a conferência da documentação da Unidade Escolar, e nada tem a opor à efetivação da doação.' },
+      { t: 'par', recuo: true, alinh: 'justify', texto: 'Encaminham-se os autos à consideração superior, para as providências que se fizerem necessárias.' },
+      { t: 'par', texto: 'Guarulhos, [DATA].\n(Assinatura/carimbo dos membros da EAMEX)' },
+      { t: 'linhas-ass', n: 3, numeradas: true },
+    ],
+  },
+  {
+    n: 6, titulo: 'Despacho da Dirigente ao Supervisor', etapa: '2ª etapa', quem: 'URE', arquivo: 'Modelo-06-Despacho-ao-Supervisor',
+    tipo: 'Despacho criado no SEI', assina: 'Dirigente Regional de Ensino',
+    original: drive('1yNjZCIV5XLvsqF7zSrOsSuLlYfhvvfjr'),
+    blocos: [
+      CAB_URE,
+      { t: 'par', texto: CAB_DESPACHO },
+      {
+        t: 'par', recuo: true, alinh: 'justify',
+        texto: 'Encaminhe-se o presente processo ao(à) Supervisor(a) de Ensino [NOME DO SUPERVISOR], RG [Nº DO RG], para que verifique o material arrolado e se manifeste em termo de visita assinado pelo Diretor, com retorno ao Serviço de Administração e Finanças – SEAFIN.',
+      },
+      { t: 'par', texto: 'Guarulhos, [DATA].' },
+      { t: 'par', texto: ASS_DIRIGENTE },
+    ],
+  },
+  {
+    n: 7, titulo: 'Informação do Supervisor (conferência do material)', etapa: '2ª etapa', quem: 'URE', arquivo: 'Modelo-07-Informacao-do-Supervisor',
+    tipo: 'Documento “Informação” criado no SEI', assina: 'Supervisor de Ensino da escola',
+    original: drive('1kcrdk8AMkN0z6J-QF6ADbPXen-wxFzDK'),
+    blocos: [
+      CAB_URE,
+      { t: 'par', texto: CAB_INFO() },
+      {
+        t: 'par', recuo: true, alinh: 'justify',
+        texto: 'Tendo visitado a E.E. [NOME DA ESCOLA], conforme Termo de Visita de [DATA DA VISITA], e constatado que o material relacionado no expediente supracitado está em conformidade com o Mapa de Arrolamento, somos pelo atendimento à solicitação de doação do(s) mesmo(s) à Associação de Pais e Mestres desta Unidade Escolar.',
+      },
+      { t: 'par', recuo: true, texto: `À consideração da Senhora ${DIRIGENTE}.` },
+      { t: 'par', texto: 'Guarulhos, [DATA].' },
+      { t: 'par', texto: 'Nome: [NOME DO SUPERVISOR]\nRG: [Nº DO RG]\nSupervisor(a) de Ensino' },
+    ],
+  },
+  {
+    n: 8, titulo: 'Informação do SEFISC e do SEAFIN', etapa: '2ª etapa', quem: 'URE', arquivo: 'Modelo-08-Informacao-SEFISC-SEAFIN',
+    tipo: 'Documento “Informação” criado no SEI', assina: 'Diretor I do SEFISC e Diretor Técnico II do SEAFIN',
+    original: drive('1jKDLHz7S76Nv93vbzdx0YdNfB29_ZVjs'),
+    blocos: [
+      CAB_URE,
+      { t: 'par', texto: CAB_INFO() },
+      {
+        t: 'par', recuo: true, alinh: 'justify',
+        texto: 'À vista das informações da EAMEX e da Supervisão de Ensino, tendo sido adotadas as medidas pertinentes ao assunto, não vemos impedimento legal na doação do material à APM.',
+      },
+      { t: 'par', recuo: true, alinh: 'justify', texto: 'Restituímos os presentes autos a Vossa Senhoria, a quem cabe decidir sobre a destinação final do material em questão.' },
+      { t: 'par', texto: 'Guarulhos, [DATA].' },
+      { t: 'par', texto: '[NOME]\nDiretor I\nSetor de Fiscalização – SEFISC' },
+      { t: 'par', texto: '[NOME]\nDiretor Técnico II\nServiço de Administração e Finanças – SEAFIN' },
+    ],
+  },
+  {
+    n: 9, titulo: 'Autorização da Dirigente e remessa à escola', etapa: '2ª etapa', quem: 'URE', arquivo: 'Modelo-09-Autorizacao-da-Dirigente',
+    tipo: 'Despacho criado no SEI', assina: 'Dirigente Regional de Ensino',
+    original: drive('1ACtxfnxi3rNPe7zQsnX8QZKcU9kY1JEQ'),
+    blocos: [
+      CAB_URE,
+      { t: 'par', texto: CAB_INFO() },
+      { t: 'par', texto: 'Senhor(a) Diretor(a),' },
+      { t: 'par', recuo: true, alinh: 'justify', texto: 'Tendo em vista o exposto nos autos, AUTORIZO a doação do material aqui solicitado pela APM da E.E. [NOME DA ESCOLA].' },
+      { t: 'par', recuo: true, alinh: 'justify', texto: 'Encaminhe-se à Unidade Escolar para que seja lavrada a Ata de recebimento dos materiais doados à Associação de Pais e Mestres da Unidade Escolar.' },
+      {
+        t: 'par', recuo: true, alinh: 'justify',
+        texto: `Solicitamos que a retirada do material seja realizada no prazo máximo de 15 (quinze) dias, com juntada do Recibo e da Ata e, caso não seja possível, enviar as razões por escrito, devendo retornar os autos a esta ${URE}.`,
+      },
+      { t: 'par', texto: 'Guarulhos, [DATA].' },
+      { t: 'par', texto: ASS_DIRIGENTE },
+    ],
+  },
+  {
+    n: 10, titulo: 'Ata da APM de recebimento da doação', etapa: '3ª etapa', quem: 'Escola', arquivo: 'Modelo-10-Ata-da-APM',
     tipo: 'Documento externo (ata)', assina: 'Secretário e membros da APM, com visto do Diretor',
+    original: drive('1tZLSB4gCj4htGQIhXBE3jXfQRaXHuRB5'),
     blocos: [
       { t: 'cab-apm', rotuloEndereco: 'Endereço' },
       {
@@ -110,7 +211,7 @@ export const MODELOS: Modelo[] = [
       },
       {
         t: 'par', alinh: 'justify',
-        texto: `Aos [DIA] dias, do mês de [MÊS], do ano de [ANO] às [HORA] horas na E.E. [NOME DA ESCOLA], pertencente à ${URE}, nos termos do Decreto nº 40.645, de 31/01/96, e na Resolução SE 41, de 26/04/2000, recebeu em doação os materiais constantes no Mapa de Arrolamento do Processo SEI nº [Nº DO PROCESSO].\nPara testemunhar o fato acima relatado, eu [NOME COMPLETO] secretário “ad hoc” da presente Comissão dou fé, assino a presente Ata, que depois de lida e aprovada será assinada pelos demais membros.`,
+        texto: `Aos [DIA] dias, do mês de [MÊS], do ano de [ANO] às [HORA] horas na E.E. [NOME DA ESCOLA], pertencente à ${URE}, nos termos do Decreto nº 40.645, de 31/01/96, e na Resolução SE 41, de 26/04/2000, recebeu em doação os materiais constantes no Mapa de Arrolamento do Processo SEI nº [Nº DO PROCESSO] (documento SEI nº [Nº]).\nPara testemunhar o fato acima relatado, eu [NOME COMPLETO] secretário “ad hoc” da presente Comissão dou fé, assino a presente Ata, que depois de lida e aprovada será assinada pelos demais membros.`,
       },
       { t: 'par', texto: 'Guarulhos, [DATA POR EXTENSO].\nAssinatura do secretário e dos demais membros:' },
       { t: 'linhas-ass', n: 4 },
@@ -118,8 +219,9 @@ export const MODELOS: Modelo[] = [
     ],
   },
   {
-    n: 11, titulo: 'Recibo de retirada do material', etapa: '3ª etapa', arquivo: 'Modelo-11-Recibo-da-APM',
+    n: 11, titulo: 'Recibo de retirada do material', etapa: '3ª etapa', quem: 'Escola', arquivo: 'Modelo-11-Recibo-da-APM',
     tipo: 'Documento externo em papel timbrado da APM', assina: 'Diretor Executivo da APM',
+    original: drive('1co6ZFKfgjIWPT28lS45vLxDB8aMjRvXT'),
     blocos: [
       { t: 'cab-apm', rotuloEndereco: 'Endereço completo' },
       { t: 'titulo', texto: 'ASSOCIAÇÃO DE PAIS E MESTRES DA E.E. [NOME DA ESCOLA]' },
@@ -133,8 +235,9 @@ export const MODELOS: Modelo[] = [
     ],
   },
   {
-    n: 12, titulo: 'Informação de retorno à Dirigente', etapa: '3ª etapa', arquivo: 'Modelo-12-Informacao-de-Retorno',
+    n: 12, titulo: 'Informação de retorno à Dirigente', etapa: '3ª etapa', quem: 'Escola', arquivo: 'Modelo-12-Informacao-de-Retorno',
     tipo: 'Documento “Informação” criado no SEI', assina: 'Diretor da escola',
+    original: drive('1IO55yYlpmffeqU5j8zjdjwUm7ZwNZ-Fc'),
     blocos: [
       { t: 'cab-oficial', linhas: ['Secretaria de Estado da Educação', URE] },
       { t: 'par', texto: CAB_INFO() },
@@ -145,6 +248,52 @@ export const MODELOS: Modelo[] = [
       },
       { t: 'par', texto: 'Guarulhos, [DATA].' },
       { t: 'par', texto: 'Nome e assinatura do Diretor da Unidade Escolar\n[NOME DO DIRETOR]' },
+    ],
+  },
+  {
+    n: 13, titulo: 'Despacho ao Supervisor (verificar a retirada)', etapa: '4ª etapa', quem: 'URE', arquivo: 'Modelo-13-Despacho-Verificar-Retirada',
+    tipo: 'Despacho criado no SEI', assina: 'Dirigente Regional de Ensino',
+    original: drive('1uG-PB9A_xAfNHseMLL2QX_RPLX5oWiC9'),
+    blocos: [
+      CAB_URE,
+      { t: 'par', texto: CAB_INFO() },
+      {
+        t: 'par', recuo: true, alinh: 'justify',
+        texto: 'Encaminhe-se o presente processo ao(à) Supervisor(a) de Ensino [NOME DO SUPERVISOR], RG [Nº DO RG], para que verifique se o material relacionado no Mapa de Arrolamento (documento SEI nº [Nº]), doado à APM, foi totalmente retirado da Unidade Escolar, e que se manifeste em termo de visita, com retorno dos autos ao Serviço de Administração e Finanças – SEAFIN.',
+      },
+      { t: 'par', texto: 'Guarulhos, [DATA].' },
+      { t: 'par', texto: ASS_DIRIGENTE },
+    ],
+  },
+  {
+    n: 14, titulo: 'Informação do Supervisor (confirmação da retirada)', etapa: '4ª etapa', quem: 'URE', arquivo: 'Modelo-14-Confirmacao-da-Retirada',
+    tipo: 'Documento “Informação” criado no SEI', assina: 'Supervisor de Ensino da escola',
+    original: drive('1qqZo2LsBb8Gd-_hV4NPWfw5ptXudqPtB'),
+    blocos: [
+      CAB_URE,
+      { t: 'par', texto: CAB_INFO() },
+      {
+        t: 'par', recuo: true, alinh: 'justify',
+        texto: 'Tendo visitado a E.E. [NOME DA ESCOLA], conforme Termo de Visita de [DATA DA VISITA], informo para os devidos fins que o material relacionado no Processo acima citado foi retirado [EM SUA TOTALIDADE / PARCIALMENTE – RELACIONAR OS ITENS NÃO RETIRADOS].',
+      },
+      { t: 'par', recuo: true, texto: 'À consideração superior para prosseguimento.' },
+      { t: 'par', texto: 'Guarulhos, [DATA].' },
+      { t: 'par', texto: 'Nome: [NOME DO SUPERVISOR]\nSupervisor(a) de Ensino' },
+    ],
+  },
+  {
+    n: 15, titulo: 'Autorização da baixa contábil (SEAFIN)', etapa: '4ª etapa', quem: 'URE', arquivo: 'Modelo-15-Baixa-Contabil',
+    tipo: 'Documento “Informação” criado no SEI', assina: 'Serviço de Administração e Finanças – SEAFIN',
+    original: drive('1eaXjdFGt8xVoXVrYzFBi-vaAZ2U6T6ZD'),
+    blocos: [
+      CAB_URE,
+      { t: 'par', texto: CAB_INFO() },
+      {
+        t: 'par', recuo: true, alinh: 'justify',
+        texto: 'À vista dos elementos constantes nos autos, autoriza-se o Setor de Fiscalização – SEFISC a proceder à baixa contábil dos materiais inservíveis aqui arrolados, com juntada da(s) Nota(s) de Lançamento (NL) ou informação de seus números, e posterior arquivamento nesta URE.',
+      },
+      { t: 'par', texto: 'Guarulhos, [DATA].' },
+      { t: 'par', texto: '[NOME]\nDiretor Técnico II\nServiço de Administração e Finanças – SEAFIN' },
     ],
   },
 ];
