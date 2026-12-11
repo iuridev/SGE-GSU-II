@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import {
   Recycle, AlertTriangle, CheckCircle2, Copy, Check, BookOpen, Mail, Phone, Building2,
-  School, Landmark, FileText, ShieldCheck, FileDown, Loader2
+  School, Landmark, FileText, ShieldCheck, FileDown, Loader2, ExternalLink
 } from 'lucide-react';
 
 import {
-  ASSUNTO, BRASAO_URL, DIRIGENTE, MAPA_ASSINATURAS, MAPA_CAMPOS, MAPA_COLUNAS, MAPA_EXEMPLO,
+  ASSUNTO, BRASAO_URL, DIRIGENTE, DPAT_FLUXO_PDF_URL, DPAT_FLUXO_URL, MAPA_ASSINATURAS, MAPA_CAMPOS, MAPA_COLUNAS, MAPA_EXEMPLO,
   MAPA_LARGURAS, MAPA_LINHAS, MAPA_NOTA, MODELOS, numeroItem, gerarPdfEditavel, gerarWord, textoModelo,
 } from '../lib/guiaInservivelModelos';
 import type { Alinh, Bloco } from '../lib/guiaInservivelModelos';
@@ -40,12 +40,13 @@ const ETAPAS: Etapa[] = [
     nome: '2ª etapa',
     quem: 'URE',
     resumo: 'Conferência, visita do Supervisor e autorização.',
-    onde: 'Feita pela URE Guarulhos Sul. A escola só acompanha.',
+    onde: 'Feita pela URE Guarulhos Sul (EAMEX, Supervisão, SEFISC e SEAFIN). A escola só acompanha.',
     passos: [
-      { texto: <><strong>A EAMEX confere a documentação e assina o mapa</strong>, conforme a Resolução SE 17/2017.</>, modelos: [5] },
-      { texto: <><strong>O Supervisor responsável visita a escola</strong> e confirma que o material corresponde ao mapa.</>, modelos: [6, 7] },
-      { texto: <><strong>SEOM e SEFISC se manifestam</strong> sobre a ausência de impedimento legal.</>, modelos: [8] },
-      { texto: <><strong>A {DIRIGENTE} autoriza a doação</strong> e o processo volta à escola pelo SEI.</>, modelos: [9] },
+      { texto: <><strong>A URE recebe e instrui o expediente</strong> de baixa por inservível, com o assunto “{ASSUNTO}”.</> },
+      { texto: <><strong>A EAMEX confere o mapa e a documentação, assina o mapa</strong> (Resolução SE 17/2017) e emite sua Informação.</>, modelos: [5] },
+      { texto: <><strong>A Dirigente encaminha ao Supervisor responsável</strong>, que visita a escola, confere o material com o mapa e se manifesta em termo de visita.</>, modelos: [6, 7] },
+      { texto: <><strong>SEFISC e SEAFIN (área de Administração e Finanças) se manifestam</strong> sobre a ausência de impedimento legal e devolvem à Dirigente.</>, modelos: [8] },
+      { texto: <><strong>A {DIRIGENTE} autoriza a doação</strong> e o processo volta à escola pelo SEI, com prazo de 15 dias para a retirada.</>, modelos: [9] },
     ],
   },
   {
@@ -65,9 +66,10 @@ const ETAPAS: Etapa[] = [
     resumo: 'Confirmação da retirada, baixa contábil e arquivo.',
     onde: 'Feita pela URE Guarulhos Sul. A escola recebe a NL.',
     passos: [
-      { texto: <><strong>O Supervisor confirma, em visita, a retirada total</strong> do material da escola.</>, modelos: [13, 14] },
-      { texto: <><strong>SEOM e SEFISC autorizam a baixa contábil</strong> e a Nota de Lançamento (NL) é juntada ao processo.</>, modelos: [15] },
-      { texto: <><strong>A escola retira os bens do inventário</strong> com base na NL, e o processo é arquivado.</> },
+      { texto: <><strong>A Dirigente encaminha ao Supervisor</strong>, que confirma em visita a retirada do material (total ou parcial, com os itens que ficaram).</>, modelos: [13, 14] },
+      { texto: <><strong>Confirmada a retirada pela APM, o SEAFIN autoriza o SEFISC a fazer a baixa contábil.</strong></>, modelos: [15] },
+      { texto: <><strong>A cópia da Nota de Lançamento (NL)</strong> da baixa, ou a informação dos seus números, é juntada ao processo.</> },
+      { texto: <><strong>A escola retira os bens do inventário</strong> com base na NL, e o processo é arquivado na URE.</> },
     ],
   },
 ];
@@ -87,16 +89,30 @@ const REGRAS = [
   { titulo: 'O material fica na escola até a autorização', texto: 'Nada sai da escola antes do despacho da Dirigente. O Supervisor precisa encontrar os bens na visita de conferência.' },
   { titulo: 'Retirada em até 15 dias', texto: 'Depois da autorização, a APM tem até 15 dias para retirar o material. Se não for possível, a escola justifica por escrito no processo.' },
   { titulo: 'Atas e recibo completos, com o CNPJ da APM', texto: 'Nome completo, RG e assinatura de todos os presentes. A ata da APM e o recibo precisam trazer o CNPJ e o endereço da associação.' },
-  { titulo: 'Baixa só depois da confirmação do Supervisor e da NL', texto: 'A escola só retira os bens do inventário depois que o Supervisor confirmar a retirada total e a Nota de Lançamento (NL) estiver no processo.' },
+  { titulo: 'Baixa só depois da confirmação do Supervisor e da NL', texto: 'A escola só retira os bens do inventário depois que o Supervisor confirmar a retirada e a Nota de Lançamento (NL) estiver no processo. Se a retirada for parcial, só saem do inventário os itens efetivamente retirados.' },
 ];
 
 const LEGISLACAO = [
-  { nome: 'Resolução SE nº 41, de 26/04/2000', desc: 'Procedimentos para doação de material inservível e/ou excedente à APM.' },
+  { nome: 'Resolução SE nº 41, de 26/04/2000', desc: 'Procedimentos para doação de material inservível e/ou excedente à APM (base legal citada pela DPAT).' },
   { nome: 'Decreto nº 40.645, de 31/01/1996', desc: 'Base da doação de material à APM, citado nas atas e informações.' },
-  { nome: 'Decreto nº 50.179, de 07/08/1968', desc: 'Arrolamento, classificação e destinação de material excedente (art. 5º; Anexos I e II).' },
-  { nome: 'Resoluções SE nº 17 e nº 23, de abril de 2017', desc: 'Grupo de Trabalho de Material Excedente (GTMEX) e designação de seus membros.' },
+  { nome: 'Decreto nº 50.179, de 07/08/1968', desc: 'Arrolamento, classificação e destinação de material excedente (art. 5º, citado pela DPAT; Anexos I e II).' },
+  { nome: 'Resolução SE nº 17, de 10/04/2017 (e Res. SE nº 23/2017)', desc: 'Equipe/Grupo de Material Excedente (EAMEX/GTMEX): assinatura do mapa e designação dos membros.' },
   { nome: 'Decreto nº 64.187/2019', desc: 'Reorganização da Secretaria da Educação.' },
 ];
+
+const SIGLAS: [string, string][] = [
+  ['APM', 'Associação de Pais e Mestres'],
+  ['URE', 'Unidade Regional de Ensino'],
+  ['EAMEX', 'Equipe de Apoio de Material Excedente'],
+  ['CMEX', 'Centro de Material Excedente'],
+  ['SEAFIN', 'Serviço de Administração e Finanças'],
+  ['SEFISC', 'Setor de Fiscalização'],
+  ['DPAT', 'Divisão de Patrimônio (antigo CEPAT)'],
+  ['NL', 'Nota de Lançamento (baixa contábil)'],
+];
+
+const MODELOS_ESCOLA = MODELOS.filter(m => m.quem === 'Escola');
+const MODELOS_URE = MODELOS.filter(m => m.quem === 'URE');
 
 // ---------- Prévia dos modelos (folha no formato do manual) ----------
 
@@ -351,8 +367,8 @@ export default function GuiaDoacaoInservivel() {
         </h1>
         <p className="text-slate-500 text-sm mt-1 max-w-3xl">
           Manual para gestores escolares sobre o arrolamento de material inservível e/ou excedente e sua doação à
-          Associação de Pais e Mestres da própria escola, com base na Resolução SE 41/2000 e no manual do Centro de
-          Patrimônio (CEPAT), agora no SEI.
+          Associação de Pais e Mestres da própria escola, com base na Resolução SE 41/2000 e no fluxograma e nos
+          modelos atuais da Divisão de Patrimônio (DPAT), adaptados ao SEI.
         </p>
         <div className="flex flex-wrap gap-2 mt-4">
           {SECOES.map(s => (
@@ -420,7 +436,7 @@ export default function GuiaDoacaoInservivel() {
           <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
             <div className="font-mono text-[10.5px] uppercase tracking-wider text-slate-400 font-bold">Quem autoriza</div>
             <h4 className="font-bold text-slate-800 mt-1">{DIRIGENTE}</h4>
-            <p className="text-sm text-slate-500 mt-1">A autorização vem depois das manifestações da EAMEX, da Supervisão de Ensino e do SEOM/SEFISC.</p>
+            <p className="text-sm text-slate-500 mt-1">A autorização vem depois das manifestações da EAMEX, da Supervisão de Ensino, do SEFISC e do SEAFIN.</p>
           </div>
         </div>
       </div>
@@ -545,21 +561,36 @@ export default function GuiaDoacaoInservivel() {
       <div>
         <TituloSecao
           id="gdi-modelos" num="04" titulo="Modelos de texto para a escola"
-          intro="Copie o texto, cole no editor do SEI ou no papel timbrado da APM e complete os campos entre [colchetes]. Os modelos 5 a 9 e 13 a 15 são feitos pela URE."
+          intro="Copie o texto, cole no editor do SEI ou no papel timbrado da APM e complete os campos entre [colchetes]. Os modelos da escola são os que ela elabora; os da URE ficam aqui para consulta e acompanhamento do processo. Todos seguem os modelos atuais da DPAT."
         />
-        <div className="flex flex-wrap gap-1.5 mb-3" role="tablist" aria-label="Modelos">
-          {MODELOS.map((m, i) => (
-            <button
-              key={m.n}
-              role="tab"
-              aria-selected={i === modeloAtivo}
-              onClick={() => { setModeloAtivo(i); setCopiado(false); }}
-              className={`min-h-[36px] px-4 rounded-full font-bold text-xs transition-all ${
-                i === modeloAtivo ? 'bg-slate-800 text-white' : 'bg-white border border-slate-200 text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              Modelo {m.n}
-            </button>
+        <div className="space-y-2 mb-3" role="tablist" aria-label="Modelos">
+          {([['Feitos pela escola', MODELOS_ESCOLA, School], ['Feitos pela URE', MODELOS_URE, Building2]] as const).map(([rotulo, lista, Icone]) => (
+            <div key={rotulo} className="flex flex-wrap items-center gap-1.5">
+              <span className="flex items-center gap-1 font-mono text-[10.5px] uppercase tracking-wider font-bold text-slate-400 w-36 shrink-0">
+                <Icone size={13} /> {rotulo}
+              </span>
+              {lista.map(m => {
+                const i = MODELOS.indexOf(m);
+                const ativo = i === modeloAtivo;
+                const escola = m.quem === 'Escola';
+                return (
+                  <button
+                    key={m.n}
+                    role="tab"
+                    aria-selected={ativo}
+                    title={m.titulo}
+                    onClick={() => { setModeloAtivo(i); setCopiado(false); }}
+                    className={`min-h-[36px] px-4 rounded-full font-bold text-xs transition-all ${
+                      ativo
+                        ? (escola ? 'bg-orange-600 text-white' : 'bg-slate-800 text-white')
+                        : 'bg-white border border-slate-200 text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    Modelo {m.n}
+                  </button>
+                );
+              })}
+            </div>
           ))}
         </div>
         <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm" role="tabpanel">
@@ -569,8 +600,14 @@ export default function GuiaDoacaoInservivel() {
                 <FileText size={16} className="text-slate-400" /> Modelo {modelo.n} · {modelo.titulo}
               </h4>
               <p className="font-mono text-[11px] text-slate-400 mt-1">
-                {modelo.etapa} · {modelo.tipo} · Assina: {modelo.assina}
+                {modelo.etapa} · Elabora: {modelo.quem} · {modelo.tipo} · Assina: {modelo.assina}
               </p>
+              <a
+                href={modelo.original} target="_blank" rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:underline mt-1"
+              >
+                <ExternalLink size={12} /> Ver o Modelo {modelo.n} original da DPAT
+              </a>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
@@ -650,6 +687,30 @@ export default function GuiaDoacaoInservivel() {
                 </li>
               ))}
             </ul>
+            <div className="border-t border-slate-100 mt-4 pt-4">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Fonte oficial (DPAT)</h4>
+              <ul className="space-y-1.5 text-sm">
+                <li>
+                  <a href={DPAT_FLUXO_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 font-bold text-blue-700 hover:underline">
+                    <ExternalLink size={14} /> Fluxograma “Doação a Associação de Pais e Mestres – APM”
+                  </a>
+                </li>
+                <li>
+                  <a href={DPAT_FLUXO_PDF_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 font-bold text-blue-700 hover:underline">
+                    <ExternalLink size={14} /> Fluxo em PDF
+                  </a>
+                </li>
+              </ul>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mt-4 mb-2">Siglas</h4>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                {SIGLAS.map(([sigla, nome]) => (
+                  <div key={sigla} className="flex gap-2">
+                    <dt className="font-mono font-bold text-slate-700 w-14 shrink-0">{sigla}</dt>
+                    <dd className="text-slate-500">{nome}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
           </div>
           <div className="md:col-span-2 bg-slate-800 text-white p-5 rounded-2xl">
             <h4 className="font-bold">Ficou com dúvida?</h4>
@@ -667,7 +728,7 @@ export default function GuiaDoacaoInservivel() {
 
       <div className="flex items-center justify-center gap-2 text-[11px] font-mono text-slate-400 pt-2 text-center">
         <BookOpen size={13} className="shrink-0" />
-        Baseado no manual CEPAT 2017, adaptado ao SEI · SEFISC · URE Guarulhos Sul
+        Baseado no fluxograma e nos modelos da DPAT, adaptado ao SEI · SEFISC · URE Guarulhos Sul
       </div>
     </div>
   );
