@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { resolveViewRole } from '../lib/roles';
 import { DefesoEleitoralBanner } from '../components/DefesoEleitoralBanner';
-import { FurtoProcessoModal, FURTO_SELECT, furtoPendenteBaixaSam, furtoTemNl, type ProcessoFurto } from '../components/FurtoProcessoModal';
+import { FurtoProcessoModal, FURTO_SELECT, furtoPendenteBaixaSam, furtoAguardandoPatrimonio, furtoTemNl, type ProcessoFurto } from '../components/FurtoProcessoModal';
 import {
   Package, Plus, Search, FileText,
   Trash2, Edit, X, Save, Loader2,
@@ -928,6 +928,13 @@ export function PatrimonioProcessos() {
     return furtos.filter(furtoPendenteBaixaSam).slice().sort((a, b) => ref(a).localeCompare(ref(b)));
   }, [furtos]);
 
+  // Sinistros de equipamento furtado antes de receber nº de patrimônio, do
+  // marcado há mais tempo para o mais recente.
+  const filaAguardandoPatrimonio = useMemo(() => {
+    const ref = (f: ProcessoFurto) => f.aguardando_patrimonio_em || f.created_at || '';
+    return furtos.filter(furtoAguardandoPatrimonio).slice().sort((a, b) => ref(a).localeCompare(ref(b)));
+  }, [furtos]);
+
   const filaBaixaSamPosicao = useMemo(() => {
     const map = new Map<string, number>();
     filaBaixaSam.forEach((f, idx) => map.set(f.id, idx + 1));
@@ -1380,7 +1387,7 @@ export function PatrimonioProcessos() {
               Uma fila para cada tipo de processo, ordenada do mais antigo para o mais recente. O processo em atendimento fica no topo; os que voltam da escola após correção entram logo atrás dele. Ao ser concluído, o processo sai da fila automaticamente.
             </p>
 
-            {queuesByType.length === 0 && filaBaixaSam.length === 0 ? (
+            {queuesByType.length === 0 && filaBaixaSam.length === 0 && filaAguardandoPatrimonio.length === 0 ? (
               <p className="text-sm text-slate-400 py-4 text-center">Nenhum processo pendente. Fila vazia.</p>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1425,6 +1432,51 @@ export function PatrimonioProcessos() {
                               onClick={() => setEditingFurto(f)}
                               className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-white rounded-lg transition-all shrink-0"
                               title={isAdmin ? 'Editar / atualizar processo' : 'Visualizar processo'}
+                            >
+                              {isAdmin ? <Edit size={16} /> : <Eye size={16} />}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {filaAguardandoPatrimonio.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-white">
+                    <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-amber-100">
+                      <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wide truncate" title="Equipamentos furtados antes de receber nº de patrimônio: a baixa no SAM só pode ser feita depois do patrimônio">
+                        Fila de Sinistros — Aguardando nº de patrimônio
+                      </h4>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 text-amber-700 bg-amber-50">
+                        {filaAguardandoPatrimonio.length} aguardando
+                      </span>
+                    </div>
+                    <div className="space-y-2 max-h-72 overflow-y-auto p-2">
+                      {filaAguardandoPatrimonio.map((f, idx) => {
+                        const dias = diasDesde(f.aguardando_patrimonio_em);
+                        const semPatrimonio = (f.itens || []).filter(i => !(i.patrimonio || '').trim());
+                        return (
+                          <div key={f.id} className="flex items-center gap-3 p-3 rounded-xl border bg-amber-50/60 border-amber-100">
+                            <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 font-bold text-xs bg-white text-amber-700 border border-amber-200">
+                              {idx + 1}º
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-bold text-slate-700 truncate max-w-[10rem]">{f.schools?.name}</span>
+                                <span className="text-xs text-slate-400 font-mono">SEI {f.numero_sei}</span>
+                                <span className="text-[10px] font-semibold text-slate-500">{f.situacao}</span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 mt-0.5 truncate" title={semPatrimonio.map(i => i.descricao).join(', ')}>
+                                {f.tipo_ocorrencia} · {(Number(f.valor_total) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                                {semPatrimonio.length > 0 ? ` · ${semPatrimonio.length} item${semPatrimonio.length !== 1 ? 's' : ''} sem patrimônio` : ''}
+                                {dias !== null ? ` · aguardando há ${dias} dia${dias !== 1 ? 's' : ''}` : ''}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setEditingFurto(f)}
+                              className="p-2 text-slate-400 hover:text-amber-700 hover:bg-white rounded-lg transition-all shrink-0"
+                              title={isAdmin ? 'Editar / desmarcar quando receber patrimônio' : 'Visualizar processo'}
                             >
                               {isAdmin ? <Edit size={16} /> : <Eye size={16} />}
                             </button>
