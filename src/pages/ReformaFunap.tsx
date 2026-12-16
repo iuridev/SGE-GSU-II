@@ -1360,11 +1360,13 @@ export default function ReformaFunap() {
   };
 
   // Levantamento do ciclo exibido (PDF/Word) para enviar a outro setor: só as
-  // escolas que responderam, com a quantidade solicitada — não depende de lote.
+  // escolas que responderam com algo a reformar (quem respondeu 0 fica de fora),
+  // com a quantidade solicitada — não depende de lote.
+  const respostasComItens = respostasDoCiclo.filter(r => totalItens(r) > 0);
   const handleExportarLevantamento = async (formato: 'pdf' | 'word') => {
     setExportandoLevantamento(formato);
     try {
-      const linhas = [...respostasDoCiclo]
+      const linhas = [...respostasComItens]
         .sort((a, b) => a.escola_nome.localeCompare(b.escola_nome, 'pt-BR'))
         .flatMap(r => {
           const escola = escolaById.get(r.escola_id);
@@ -1384,10 +1386,9 @@ export default function ReformaFunap() {
             { codigoBem: 'CJA-05', carteiras: Number(r.cja05_carteiras || 0), cadeiras: Number(r.cja05_cadeiras || 0) },
             { codigoBem: 'CJA-06', carteiras: Number(r.cja06_carteiras || 0), cadeiras: Number(r.cja06_cadeiras || 0) },
           ].filter(i => i.carteiras > 0 || i.cadeiras > 0);
-          // Respondeu que não tem nada a reformar: aparece com uma linha zerada.
-          return (itens.length ? itens : [{ codigoBem: '-', carteiras: 0, cadeiras: 0 }]).map(i => ({ ...base, ...i }));
+          return itens.map(i => ({ ...base, ...i }));
         });
-      const dados = { ciclo: cicloView, totalEscolas: respostasDoCiclo.length, linhas };
+      const dados = { ciclo: cicloView, totalEscolas: respostasComItens.length, linhas };
       const { baixarPdfLevantamento, baixarWordLevantamento } = await import('../lib/levantamentoFunapExport');
       if (formato === 'pdf') baixarPdfLevantamento(dados);
       else await baixarWordLevantamento(dados);
@@ -1947,18 +1948,18 @@ export default function ReformaFunap() {
                 {isAdmin && (
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs text-slate-500 mr-1">
-                      Levantamento do Ciclo {cicloView} — só as {respostasDoCiclo.length} escola(s) que responderam:
+                      Levantamento do Ciclo {cicloView} — só as {respostasComItens.length} escola(s) que responderam com itens a reformar:
                     </span>
                     <button
                       onClick={() => handleExportarLevantamento('word')}
-                      disabled={!!exportandoLevantamento || respostasDoCiclo.length === 0}
+                      disabled={!!exportandoLevantamento || respostasComItens.length === 0}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-blue-700 border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-50"
                     >
                       {exportandoLevantamento === 'word' ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />} Baixar Word
                     </button>
                     <button
                       onClick={() => handleExportarLevantamento('pdf')}
-                      disabled={!!exportandoLevantamento || respostasDoCiclo.length === 0}
+                      disabled={!!exportandoLevantamento || respostasComItens.length === 0}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-50"
                     >
                       {exportandoLevantamento === 'pdf' ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />} Baixar PDF
