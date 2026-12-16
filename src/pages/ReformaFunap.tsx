@@ -404,6 +404,7 @@ export default function ReformaFunap() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   });
   const [gerandoRelatorioPdf, setGerandoRelatorioPdf] = useState(false);
+  const [exportandoLevantamento, setExportandoLevantamento] = useState<'pdf' | 'word' | null>(null);
   const relatorioRef = useRef<HTMLDivElement>(null);
 
   const isAdmin = userRole === 'regional_admin';
@@ -1358,6 +1359,46 @@ export default function ReformaFunap() {
     }
   };
 
+  // Levantamento do ciclo exibido (PDF/Word) para enviar a outro setor: só as
+  // escolas que responderam, com a quantidade solicitada — não depende de lote.
+  const handleExportarLevantamento = async (formato: 'pdf' | 'word') => {
+    setExportandoLevantamento(formato);
+    try {
+      const linhas = [...respostasDoCiclo]
+        .sort((a, b) => a.escola_nome.localeCompare(b.escola_nome, 'pt-BR'))
+        .flatMap(r => {
+          const escola = escolaById.get(r.escola_id);
+          // Logística só existe depois que a escola entra em algum lote.
+          const atendidos = (atendimentosPorResposta.get(r.id) || []).filter(a => totalAtendido(a) > 0);
+          const juntar = (valores: string[]) => [...new Set(valores.filter(Boolean))].join(' / ') || '-';
+          const base = {
+            diretoria: DIRETORIA,
+            cie: r.cie_code || escola?.cie_code || '-',
+            escola: r.escola_nome,
+            endereco: formatEndereco(escola?.address),
+            transporte: juntar(atendidos.map(a => a.transporte === 'NAO' ? 'NÃO' : a.transporte)),
+            dataPrevista: juntar(atendidos.map(a => a.data_prevista_transporte && formatDate(a.data_prevista_transporte))),
+            quantidadeViagens: juntar(atendidos.map(a => a.quantidade_viagens)),
+          };
+          const itens = [
+            { codigoBem: 'CJA-05', carteiras: Number(r.cja05_carteiras || 0), cadeiras: Number(r.cja05_cadeiras || 0) },
+            { codigoBem: 'CJA-06', carteiras: Number(r.cja06_carteiras || 0), cadeiras: Number(r.cja06_cadeiras || 0) },
+          ].filter(i => i.carteiras > 0 || i.cadeiras > 0);
+          // Respondeu que não tem nada a reformar: aparece com uma linha zerada.
+          return (itens.length ? itens : [{ codigoBem: '-', carteiras: 0, cadeiras: 0 }]).map(i => ({ ...base, ...i }));
+        });
+      const dados = { ciclo: cicloView, totalEscolas: respostasDoCiclo.length, linhas };
+      const { baixarPdfLevantamento, baixarWordLevantamento } = await import('../lib/levantamentoFunapExport');
+      if (formato === 'pdf') baixarPdfLevantamento(dados);
+      else await baixarWordLevantamento(dados);
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao gerar o arquivo do levantamento.');
+    } finally {
+      setExportandoLevantamento(null);
+    }
+  };
+
   // Uma aba da planilha por lote de atendimento.
   const handleExportarExcel = () => {
     const wb = XLSX.utils.book_new();
@@ -1903,6 +1944,27 @@ export default function ReformaFunap() {
                     </button>
                   )}
                 </div>
+                {isAdmin && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs text-slate-500 mr-1">
+                      Levantamento do Ciclo {cicloView} — só as {respostasDoCiclo.length} escola(s) que responderam:
+                    </span>
+                    <button
+                      onClick={() => handleExportarLevantamento('word')}
+                      disabled={!!exportandoLevantamento || respostasDoCiclo.length === 0}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-blue-700 border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-50"
+                    >
+                      {exportandoLevantamento === 'word' ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />} Baixar Word
+                    </button>
+                    <button
+                      onClick={() => handleExportarLevantamento('pdf')}
+                      disabled={!!exportandoLevantamento || respostasDoCiclo.length === 0}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-50"
+                    >
+                      {exportandoLevantamento === 'pdf' ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />} Baixar PDF
+                    </button>
+                  </div>
+                )}
                 {numerosCiclos.length > 1 && (
                   <div className="overflow-x-auto">
                     <p className="text-xs font-semibold text-slate-500 mb-1 flex items-center gap-1">
