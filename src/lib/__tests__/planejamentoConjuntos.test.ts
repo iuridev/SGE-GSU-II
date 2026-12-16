@@ -47,21 +47,17 @@ describe('planejamentoConjuntos', () => {
     expect(resumoRede(saldos)).toMatchObject({ responderam: 2, turmasInformadas: 2, completas: 1, deficitTotal: 90 });
   });
 
-  it('itens em reforma: ciclo FUNAP mais recente menos o que já voltou reformado', () => {
+  it('itens em reforma: só a resposta do ciclo FUNAP vigente', () => {
     const m = itensEmReformaPorEscola(
       [
         { id: 'r1', escola_id: 'a', ciclo: '1', cja05_carteiras: '50', cja05_cadeiras: '50' },
         { id: 'r2', escola_id: 'a', ciclo: '2', cja05_carteiras: '20', cja05_cadeiras: '10', cja06_carteiras: '5', cja06_cadeiras: '' },
         { id: 'r3', escola_id: 'b', ciclo: '', cja06_carteiras: '8', cja06_cadeiras: '8' },
       ],
-      [
-        { resposta_id: 'r2', atendimento: 'ATENDIDA', recebimento_data: '2026-12-01', atend_cja05_carteiras: '10', atend_cja05_cadeiras: '4' },
-        { resposta_id: 'r2', atendimento: 'ATENDIDA', recebimento_data: '', atend_cja05_carteiras: '15' },
-        { resposta_id: 'r3', atendimento: 'NAO_ATENDIDA', recebimento_data: '2026-12-01', atend_cja06_carteiras: '8' },
-      ],
+      2,
     );
-    expect(m.get('a')).toEqual({ carteiras: 15, cadeiras: 6, ciclo: 2 });
-    expect(m.get('b')).toEqual({ carteiras: 8, cadeiras: 8, ciclo: 1 });
+    expect(m.get('a')).toEqual({ carteiras: 25, cadeiras: 10, ciclo: 2 });
+    expect(m.has('b')).toBe(false); // só respondeu o ciclo 1
   });
 
   it('marca escola sem resposta e não a usa nas sugestões', () => {
