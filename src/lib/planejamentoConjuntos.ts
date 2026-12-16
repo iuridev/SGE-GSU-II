@@ -285,7 +285,7 @@ export function formatarKm(km: number | null | undefined): string {
 
 // ---------------------------------------------------------------------------
 // Itens separados para reforma — vêm do levantamento da FUNAP (edge function
-// reforma-funap: listar_respostas + listar_atendimentos). Só informativo: não
+// reforma-funap: obter_janela + listar_respostas). Só informativo: não
 // entram no saldo (não há garantia de que voltem a tempo do ano letivo).
 
 /** Resposta do levantamento FUNAP (campos usados aqui; números vêm como texto do Sheets). */
@@ -297,16 +297,6 @@ export interface FunapRespostaLite {
   cja05_cadeiras?: string | number;
   cja06_carteiras?: string | number;
   cja06_cadeiras?: string | number;
-}
-
-export interface FunapAtendimentoLite {
-  resposta_id: string;
-  atendimento?: string;
-  recebimento_data?: string;
-  atend_cja05_carteiras?: string | number;
-  atend_cja05_cadeiras?: string | number;
-  atend_cja06_carteiras?: string | number;
-  atend_cja06_cadeiras?: string | number;
 }
 
 export interface ItensReforma {
@@ -322,35 +312,23 @@ const num = (v: unknown) => {
 };
 
 /**
- * Itens que cada escola mantém separados para reforma: a resposta do ciclo
- * FUNAP mais recente da escola, descontado o que já voltou reformado
- * (atendimentos ATENDIDA com recebimento confirmado pela escola).
+ * Itens que cada escola mantém separados para reforma: a quantidade informada
+ * no último questionário FUNAP aberto às escolas (ciclo vigente). Respostas de
+ * ciclos anteriores não contam — escola que ainda não respondeu o ciclo
+ * vigente fica fora do mapa.
  */
 export function itensEmReformaPorEscola(
   respostas: FunapRespostaLite[],
-  atendimentos: FunapAtendimentoLite[],
+  cicloVigente: number,
 ): Map<string, ItensReforma> {
-  const ultima = new Map<string, FunapRespostaLite>();
-  const cicloDe = (r: FunapRespostaLite) => Math.max(1, Math.floor(Number(r.ciclo) || 1));
-  for (const r of respostas) {
-    if (!r.escola_id) continue;
-    const atual = ultima.get(r.escola_id);
-    if (!atual || cicloDe(r) > cicloDe(atual)) ultima.set(r.escola_id, r);
-  }
-  const voltou = new Map<string, { carteiras: number; cadeiras: number }>();
-  for (const a of atendimentos) {
-    if (a.atendimento !== 'ATENDIDA' || !a.recebimento_data) continue;
-    const v = voltou.get(a.resposta_id) || { carteiras: 0, cadeiras: 0 };
-    v.carteiras += num(a.atend_cja05_carteiras) + num(a.atend_cja06_carteiras);
-    v.cadeiras += num(a.atend_cja05_cadeiras) + num(a.atend_cja06_cadeiras);
-    voltou.set(a.resposta_id, v);
-  }
   const out = new Map<string, ItensReforma>();
-  for (const [escolaId, r] of ultima) {
-    const v = voltou.get(r.id) || { carteiras: 0, cadeiras: 0 };
-    const carteiras = Math.max(0, num(r.cja05_carteiras) + num(r.cja06_carteiras) - v.carteiras);
-    const cadeiras = Math.max(0, num(r.cja05_cadeiras) + num(r.cja06_cadeiras) - v.cadeiras);
-    out.set(escolaId, { carteiras, cadeiras, ciclo: cicloDe(r) });
+  for (const r of respostas) {
+    if (!r.escola_id || (Number(r.ciclo) || 1) !== cicloVigente) continue;
+    out.set(r.escola_id, {
+      carteiras: num(r.cja05_carteiras) + num(r.cja06_carteiras),
+      cadeiras: num(r.cja05_cadeiras) + num(r.cja06_cadeiras),
+      ciclo: cicloVigente,
+    });
   }
   return out;
 }

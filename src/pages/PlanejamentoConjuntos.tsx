@@ -14,7 +14,7 @@ import {
   itensEmReformaPorEscola, formatarItensReforma,
   type EscolaBase, type RespostaConjuntos, type Remanejamento, type SaldoEscola, type Situacao,
   type Turno, type StatusRemanejamento, type Sugestao, type ItensReforma,
-  type FunapRespostaLite, type FunapAtendimentoLite,
+  type FunapRespostaLite,
 } from '../lib/planejamentoConjuntos';
 
 // Planejamento anual de conjuntos de alunos (cadeira + carteira).
@@ -147,11 +147,11 @@ export default function PlanejamentoConjuntos() {
   const carregarFunap = useCallback(async () => {
     setStatusFunap('carregando');
     try {
-      const [resp, atend] = await Promise.all([
+      const [janela, resp] = await Promise.all([
+        invocarFunap<{ ciclo_atual?: string }>('obter_janela'),
         invocarFunap<FunapRespostaLite[]>('listar_respostas'),
-        invocarFunap<FunapAtendimentoLite[]>('listar_atendimentos'),
       ]);
-      setReforma(itensEmReformaPorEscola(resp || [], atend || []));
+      setReforma(itensEmReformaPorEscola(resp || [], Number(janela?.ciclo_atual) || 1));
       setStatusFunap('ok');
     } catch (e) {
       console.error('FUNAP:', e);
@@ -350,7 +350,7 @@ export default function PlanejamentoConjuntos() {
       return [
         s.escola.name, SITUACAO_INFO[s.situacao].label,
         s.escolaRespondeu ? s.prontos : '',
-        statusFunap === 'ok' ? rf?.carteiras ?? 0 : '', statusFunap === 'ok' ? rf?.cadeiras ?? 0 : '',
+        statusFunap === 'ok' ? rf?.carteiras ?? 'Não respondeu' : '', statusFunap === 'ok' ? rf?.cadeiras ?? 'Não respondeu' : '',
         s.resposta?.maior_turno ? TURNO_LABEL[s.resposta.maior_turno] : '', s.resposta?.turmas_maior_turno ?? '', s.porTurma,
         s.ureRespondeu ? s.necessidade : '', s.completa ? s.saldo : '', s.enviados, s.recebidos,
         s.completa ? s.saldoProjetado : '',
@@ -561,7 +561,7 @@ export default function PlanejamentoConjuntos() {
               )}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <Kpi titulo="Prontos para uso" valor={meu.escolaRespondeu ? fmt(meu.prontos) : '—'} sub="informado pela escola" cor="text-slate-800" />
-                <Kpi titulo="Em reforma (FUNAP)" valor={statusFunap === 'ok' ? (formatarItensReforma(reforma.get(meu.escola.id)) || '0') : '…'}
+                <Kpi titulo="Em reforma (FUNAP)" valor={statusFunap === 'ok' ? (reforma.has(meu.escola.id) ? formatarItensReforma(reforma.get(meu.escola.id)) || '0' : 'Não respondido') : '…'}
                   sub={statusFunap === 'erro' ? 'não foi possível consultar' : 'não contam no saldo'} cor="text-amber-600" />
                 <Kpi titulo="Maior turno" valor={meu.ureRespondeu ? String(meu.resposta!.turmas_maior_turno) : '—'}
                   sub={meu.ureRespondeu ? `turmas · ${meu.resposta!.maior_turno ? TURNO_LABEL[meu.resposta!.maior_turno] : ''} · ${meu.porTurma} por turma · informado pela URE` : 'aguardando a URE informar'} cor="text-slate-800" />
