@@ -168,6 +168,16 @@ type AtendimentoModal = {
   qtd: Record<CampoQtd, string>;
 };
 
+// Regional respondendo o levantamento no lugar da escola.
+type RespostaRegionalModal = {
+  escola: EscolaOption;
+  resposta: Resposta | null;
+  qtd: Record<CampoQtd, string>;
+  carregando: boolean;
+  // Ciclo de onde veio o preenchimento inicial (o que faltou atender).
+  cicloBase: string | null;
+};
+
 const CAMPO_LABEL: Record<string, string> = {
   cja05_carteiras: 'Carteiras CJA-05',
   cja05_cadeiras: 'Cadeiras CJA-05',
@@ -361,6 +371,9 @@ export default function ReformaFunap() {
   // Escola: confirmação de recebimento (transporte levou e trouxe os itens).
   const [recebimentoModal, setRecebimentoModal] = useState<{ atendimento: Atendimento; data: string; obs: string; declaracao: boolean } | null>(null);
   const [savingRecebimento, setSavingRecebimento] = useState(false);
+
+  const [respostaRegionalModal, setRespostaRegionalModal] = useState<RespostaRegionalModal | null>(null);
+  const [savingRespostaRegional, setSavingRespostaRegional] = useState(false);
 
   const [form, setForm] = useState(FORM_INITIAL);
   const [janelaForm, setJanelaForm] = useState({ data_inicio: '', data_fim: '', ativo: true });
@@ -754,6 +767,56 @@ export default function ReformaFunap() {
       alert('Erro ao salvar: ' + e.message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Regional responde (ou corrige) pela escola no ciclo vigente. Sem resposta
+  // ainda, o formulário parte do que faltou atender no ciclo anterior.
+  const abrirRespostaRegional = async (escola: EscolaOption, resposta: Resposta | null) => {
+    const buscarPendente = !resposta && cicloAtual > 1;
+    setRespostaRegionalModal({
+      escola,
+      resposta,
+      qtd: Object.fromEntries(CAMPOS_QTD.map(c => [c, resposta?.[c] || ''])) as Record<CampoQtd, string>,
+      carregando: buscarPendente,
+      cicloBase: null,
+    });
+    if (!buscarPendente) return;
+    let pendente: PendenteAnterior | null = null;
+    try {
+      const data = await invoke('obter_pendente_anterior', { escola_id: escola.id });
+      pendente = data?.pendente || null;
+    } catch (e) {
+      console.error('Erro ao carregar pendente do ciclo anterior:', e);
+    }
+    setRespostaRegionalModal(m => (!m || m.escola.id !== escola.id || !m.carregando) ? m : {
+      ...m,
+      carregando: false,
+      cicloBase: pendente ? String(pendente.ciclo) : null,
+      qtd: pendente
+        ? Object.fromEntries(CAMPOS_QTD.map(c => [c, String(pendente!.pendente[c] ?? 0)])) as Record<CampoQtd, string>
+        : m.qtd,
+    });
+  };
+
+  const handleSalvarRespostaRegional = async () => {
+    if (!respostaRegionalModal) return;
+    const { escola, resposta, qtd } = respostaRegionalModal;
+    const total = CAMPOS_QTD.reduce((acc, c) => acc + Number(qtd[c] || 0), 0);
+    if (total === 0 && !confirm(`Registrar que "${escola.name}" não tem nenhum item a reformar?`)) return;
+    setSavingRespostaRegional(true);
+    try {
+      await invoke('salvar_resposta', {
+        escola_id: escola.id,
+        resposta_id: resposta?.id || '',
+        ...Object.fromEntries(CAMPOS_QTD.map(c => [c, Number(qtd[c] || 0)])),
+      });
+      await fetchRespostas();
+      setRespostaRegionalModal(null);
+    } catch (e: any) {
+      alert('Erro ao salvar: ' + e.message);
+    } finally {
+      setSavingRespostaRegional(false);
     }
   };
 
@@ -2069,6 +2132,14 @@ export default function ReformaFunap() {
                               <AlertTriangle size={12} /> Pendente
                             </span>
                           )}
+                          {isAdmin && cicloView === cicloAtual && resposta?.confirmado !== 'TRUE' && (
+                            <button
+                              onClick={() => abrirRespostaRegional(escola, resposta)}
+                              className="mt-1.5 flex items-center gap-1 px-2 py-1 text-xs font-medium text-teal-700 border border-teal-200 rounded-lg hover:bg-teal-50 whitespace-nowrap"
+                            >
+                              <Pencil size={12} /> {resposta ? 'Editar resposta' : 'Responder pela escola'}
+                            </button>
+                          )}
                         </td>
                         <td className="p-3 min-w-[210px]">
                           {!resposta ? (
@@ -2753,6 +2824,86 @@ export default function ReformaFunap() {
               >
                 {gerandoRelatorioPdf ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
                 {gerandoRelatorioPdf ? 'Gerando PDF...' : 'Baixar PDF'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Regional responde pela escola */}
+      {isAdmin && respostaRegionalModal && (
+        <div className="fixed inset-0 z-[110] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between p-5 border-b border-slate-100">
+              <div>
+                <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                  <Pencil size={20} className="text-teal-600" />
+                  {respostaRegionalModal.resposta ? 'Editar resposta' : 'Responder pela escola'}
+                </h2>
+                <p className="text-sm text-slate-500 mt-0.5">{respostaRegionalModal.escola.name} · Ciclo {cicloAtual}</p>
+              </div>
+              <button
+                onClick={() => setRespostaRegionalModal(null)}
+                disabled={savingRespostaRegional}
+                className="p-2 hover:bg-slate-100 rounded-lg transition-colors"
+              >
+                <X size={18} className="text-slate-500" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 overflow-y-auto">
+              <p className="text-sm text-slate-600">
+                Informe <strong>somente os itens que precisam de reforma</strong>. A resposta fica registrada em seu nome no
+                histórico; a escola ainda pode corrigi-la dentro do prazo e confirmar o Termo de Conferência.
+              </p>
+              {respostaRegionalModal.resposta && (
+                <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                  Última edição por <strong>{respostaRegionalModal.resposta.editado_por_nome}</strong> em{' '}
+                  {formatDateTime(respostaRegionalModal.resposta.data_ultima_edicao)}.
+                </p>
+              )}
+              {respostaRegionalModal.cicloBase && (
+                <p className="text-xs text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg p-3">
+                  Preenchido com o que faltou atender no Ciclo {respostaRegionalModal.cicloBase}. Ajuste se necessário.
+                </p>
+              )}
+              {respostaRegionalModal.carregando ? (
+                <div className="flex justify-center p-6"><Loader2 className="animate-spin text-teal-600" size={24} /></div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  {CAMPOS_QTD.map(c => (
+                    <div key={c}>
+                      <label htmlFor={`regional-${c}`} className={`text-xs font-semibold ${c.startsWith('cja05') ? 'text-emerald-700' : 'text-blue-700'}`}>
+                        {CAMPO_LABEL[c]}
+                      </label>
+                      <input
+                        id={`regional-${c}`}
+                        type="number" min={0} step={1} placeholder="0"
+                        value={respostaRegionalModal.qtd[c]}
+                        onChange={e => setRespostaRegionalModal({
+                          ...respostaRegionalModal, qtd: { ...respostaRegionalModal.qtd, [c]: e.target.value },
+                        })}
+                        className="w-full mt-1 p-2.5 border border-slate-200 rounded-lg text-sm"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 p-5 border-t border-slate-100">
+              <button
+                onClick={() => setRespostaRegionalModal(null)}
+                disabled={savingRespostaRegional}
+                className="px-4 py-2 text-sm text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleSalvarRespostaRegional}
+                disabled={savingRespostaRegional || respostaRegionalModal.carregando}
+                className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-teal-600 rounded-lg hover:bg-teal-700 disabled:bg-slate-300"
+              >
+                {savingRespostaRegional ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                Salvar resposta
               </button>
             </div>
           </div>

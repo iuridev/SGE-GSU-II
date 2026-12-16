@@ -430,11 +430,13 @@ Deno.serve(async (req) => {
         return ok(corsHeaders, { success: true, numero })
       }
 
-      // Ponto de partida do formulário da escola no ciclo vigente.
+      // Ponto de partida do formulário no ciclo vigente — da própria escola ou,
+      // para o regional_admin, da escola pela qual ele vai responder.
       case 'obter_pendente_anterior': {
-        if (p.role !== 'school_manager' || !p.school_id) throw new Error('Apenas escolas usam esta informação.')
+        const escolaId = p.role === 'regional_admin' ? body.escola_id : p.role === 'school_manager' ? p.school_id : null
+        if (!escolaId) throw new Error('Escola não informada.')
         const { atual } = await getCiclos(doc)
-        const pendente = await calcularPendenteAnterior(doc, String(p.school_id), atual)
+        const pendente = await calcularPendenteAnterior(doc, String(escolaId), atual)
         return ok(corsHeaders, { ciclo_atual: String(atual), pendente })
       }
 
@@ -550,18 +552,26 @@ Deno.serve(async (req) => {
         return ok(corsHeaders, { success: true })
       }
 
+      // A escola responde por si, dentro do prazo. O regional_admin pode
+      // responder por qualquer escola (body.escola_id), mesmo fora do prazo —
+      // autor fica registrado na resposta e no histórico.
       case 'salvar_resposta': {
-        if (p.role !== 'school_manager') throw new Error('Apenas escolas podem preencher o levantamento.')
-        if (!p.school_id) throw new Error('Usuário não está vinculado a uma escola.')
+        const peloRegional = p.role === 'regional_admin'
+        if (!peloRegional && p.role !== 'school_manager') throw new Error('Seu perfil não pode preencher o levantamento.')
+        const escolaId = String((peloRegional ? body.escola_id : p.school_id) ?? '')
+        if (!escolaId) throw new Error(peloRegional ? 'Escola não informada.' : 'Usuário não está vinculado a uma escola.')
 
-        const janela = await getJanelaAtual(doc)
-        const statusJanela = janelaEstaAberta(janela)
-        if (!statusJanela.aberta) throw new Error(statusJanela.motivo || 'Prazo de preenchimento encerrado.')
+        if (!peloRegional) {
+          const janela = await getJanelaAtual(doc)
+          const statusJanela = janelaEstaAberta(janela)
+          if (!statusJanela.aberta) throw new Error(statusJanela.motivo || 'Prazo de preenchimento encerrado.')
+        }
 
         const camposNumericos = ['cja05_carteiras', 'cja05_cadeiras', 'cja06_carteiras', 'cja06_cadeiras']
         for (const campo of camposNumericos) {
           const v = Number(body[campo] ?? 0)
           if (!Number.isFinite(v) || v < 0) throw new Error('As quantidades informadas devem ser números válidos e não negativos.')
+          if (peloRegional && !Number.isInteger(v)) throw new Error('As quantidades informadas devem ser números inteiros.')
         }
 
         // A resposta é sempre do ciclo vigente — as de ciclos anteriores não
@@ -569,7 +579,7 @@ Deno.serve(async (req) => {
         const { atual: cicloAtual } = await getCiclos(doc)
         const sheet = await getOrCreateSheet(doc, RESPOSTAS_SHEET, RESPOSTAS_COLUMNS)
         const rows = await sheet.getRows()
-        const existente = rows.find((r: any) => r.get('escola_id') === String(p.school_id) && cicloDe(r.get('ciclo')) === cicloAtual)
+        const existente = rows.find((r: any) => r.get('escola_id') === escolaId && cicloDe(r.get('ciclo')) === cicloAtual)
         const agora = new Date().toISOString()
 
         const novosValores = {
@@ -584,6 +594,24 @@ Deno.serve(async (req) => {
 
         if (existente && existente.get('confirmado') === 'TRUE') {
           throw new Error('Esta resposta já foi confirmada pela escola e não pode mais ser alterada.')
+        }
+
+        if (peloRegional) {
+          // A escola pode ter respondido enquanto o formulário estava aberto —
+          // não sobrescreve uma resposta que o regional não viu.
+          if (String(body.resposta_id ?? '') !== String(existente?.get('id') ?? '')) {
+            throw new Error('A resposta desta escola mudou desde que você abriu o formulário. Atualize a página e confira antes de salvar.')
+          }
+          if (existente) {
+            const { rows: atendRows } = await getAtendimentos(doc)
+            const daResposta = atendRows.filter((r: any) => r.get('resposta_id') === existente.get('id'))
+            for (const campo of CAMPOS_QTD) {
+              const atendido = daResposta.reduce((acc: number, r: any) => acc + qtdAtendidaRow(r, campo), 0)
+              if (Number(body[campo] ?? 0) < atendido) {
+                throw new Error(`${ROTULO_QTD[campo]}: já há ${atendido} em atendimento nos lotes — a quantidade não pode ser menor.`)
+              }
+            }
+          }
         }
 
         if (existente) {
@@ -604,7 +632,7 @@ Deno.serve(async (req) => {
           await historicoSheet.addRow({
             id: crypto.randomUUID(),
             resposta_id: existente.get('id'),
-            escola_id: String(p.school_id),
+            escola_id: escolaId,
             escola_nome: existente.get('escola_nome') ?? '',
             acao: 'edicao',
             dados_antes: JSON.stringify({ ...dadosAntes, ciclo: String(cicloAtual) }),
@@ -614,16 +642,17 @@ Deno.serve(async (req) => {
             data_hora: agora,
           })
         } else {
-          const { data: escola } = await supabase.from('schools').select('id, name, cie_code').eq('id', p.school_id).single()
+          const { data: escola } = await supabase.from('schools').select('id, name, cie_code').eq('id', escolaId).single()
+          if (peloRegional && !escola) throw new Error('Escola não encontrada.')
           const novaId = crypto.randomUUID()
           // Guarda o pendente do ciclo anterior no momento da resposta — é a
           // base de comparação entre os ciclos.
           const pendenteAnterior = cicloAtual > 1
-            ? await calcularPendenteAnterior(doc, String(p.school_id), cicloAtual)
+            ? await calcularPendenteAnterior(doc, escolaId, cicloAtual)
             : null
           await sheet.addRow({
             id: novaId,
-            escola_id: String(p.school_id),
+            escola_id: escolaId,
             escola_nome: escola?.name || '',
             cie_code: escola?.cie_code || '',
             ...novosValores,
@@ -642,7 +671,7 @@ Deno.serve(async (req) => {
           await historicoSheet.addRow({
             id: crypto.randomUUID(),
             resposta_id: novaId,
-            escola_id: String(p.school_id),
+            escola_id: escolaId,
             escola_nome: escola?.name || '',
             acao: 'criacao',
             dados_antes: '',
