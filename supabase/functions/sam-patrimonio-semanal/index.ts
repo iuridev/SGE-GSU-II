@@ -41,7 +41,11 @@ interface DivisaoEscola {
   divisoes: { nome: string; qtd: number }[] // maior → menor
 }
 
-let cache: { em: number; payload: { etapas: string[]; respostas: Resposta[]; divisoes: DivisaoEscola[]; atualizadoEm: string } } | null = null
+// Diagnóstico para a regional: abas lidas e abas com código UA no nome em que
+// a coluna da divisão não foi encontrada (com as colunas que existem nela).
+interface DiagnosticoDivisoes { abas: string[]; semColuna: { aba: string; colunas: string[] }[] }
+
+let cache: { em: number; payload: { etapas: string[]; respostas: Resposta[]; divisoes: DivisaoEscola[]; diagnosticoDivisoes: DiagnosticoDivisoes; atualizadoEm: string } } | null = null
 
 // Mesmo casamento de nome usado no front (src/lib/obrasSheet.ts): exato
 // primeiro, depois "um contém o outro".
@@ -154,19 +158,34 @@ function lerPlanilha(bytes: Uint8Array) {
 // Valores que contam como "sem divisão".
 const SEM_DIVISAO = new Set(['', '-', '--', '—', '0', 'N/A', 'NA', 'SEM DIVISAO', 'NAO INFORMADO', 'NAO INFORMADA'])
 
-function lerDivisoes(bytes: Uint8Array): DivisaoEscola[] {
+// Coluna da divisão: "Descrição da Divisão" (aceita variações como
+// "Descrição Divisão" ou só "Divisão").
+const ehColunaDivisao = (c: unknown) => {
+  const n = norm(c)
+  return n.includes('DIVISAO') && (n.includes('DESCRI') || n === 'DIVISAO')
+}
+
+function lerDivisoes(bytes: Uint8Array): { divisoes: DivisaoEscola[]; diagnostico: DiagnosticoDivisoes } {
   const wb = XLSX.read(bytes, { type: 'array', cellDates: false })
   const saida: DivisaoEscola[] = []
+  const diagnostico: DiagnosticoDivisoes = { abas: [...wb.SheetNames], semColuna: [] }
 
   for (const nome of wb.SheetNames) {
     const linhas: unknown[][] = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: false, defval: '' })
     // O cabeçalho pode não estar na 1ª linha (relatórios do SAM costumam ter título).
     let iCab = -1, iDiv = -1
-    for (let i = 0; i < Math.min(linhas.length, 20) && iDiv < 0; i++) {
-      const j = (linhas[i] as unknown[]).findIndex(c => norm(c).includes('DESCRICAO DA DIVISAO'))
+    for (let i = 0; i < Math.min(linhas.length, 50) && iDiv < 0; i++) {
+      const j = (linhas[i] as unknown[]).findIndex(ehColunaDivisao)
       if (j >= 0) { iCab = i; iDiv = j }
     }
-    if (iDiv < 0) continue // não é aba de escola
+    if (iDiv < 0) {
+      // Aba com código UA no nome mas sem a coluna: avisa a regional.
+      if (/^\s*\d{3,}/.test(nome)) {
+        const primeira = (linhas.find(l => (l as unknown[]).some(c => String(c ?? '').trim())) ?? []) as unknown[]
+        diagnostico.semColuna.push({ aba: nome, colunas: primeira.map(c => String(c ?? '').trim()).filter(Boolean).slice(0, 30) })
+      }
+      continue // não é aba de escola
+    }
 
     const contagem = new Map<string, { nome: string; qtd: number }>()
     let total = 0, alocados = 0
@@ -193,7 +212,7 @@ function lerDivisoes(bytes: Uint8Array): DivisaoEscola[] {
       divisoes: Array.from(contagem.values()).sort((a, b) => b.qtd - a.qtd || a.nome.localeCompare(b.nome)),
     })
   }
-  return saida
+  return { divisoes: saida, diagnostico }
 }
 
 async function baixarXlsx(link: string): Promise<Uint8Array> {
@@ -244,6 +263,7 @@ Deno.serve(async (req) => {
         ...payload,
         respostas: payload.respostas.filter(r => idDaEscola(r.escola, escolas) === minha),
         divisoes: minhaUa ? payload.divisoes.filter(d => d.ua === minhaUa) : [],
+        diagnosticoDivisoes: { abas: [], semColuna: [] },
       })
     }
 
@@ -267,7 +287,8 @@ Deno.serve(async (req) => {
     }
     if (!bytesDiv.length) bytesDiv = bytes
 
-    const payload = { ...lerPlanilha(bytes), divisoes: lerDivisoes(bytesDiv), atualizadoEm: new Date().toISOString() }
+    const div = lerDivisoes(bytesDiv)
+    const payload = { ...lerPlanilha(bytes), divisoes: div.divisoes, diagnosticoDivisoes: div.diagnostico, atualizadoEm: new Date().toISOString() }
     cache = { em: Date.now(), payload }
     return responder(payload)
   } catch (e) {
