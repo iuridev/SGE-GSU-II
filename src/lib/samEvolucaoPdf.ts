@@ -13,6 +13,7 @@ export interface RespostaPdf {
   completas: number;
   aplicaveis: number;
   pct: number;
+  originais?: Record<number, Status>; // etapas validadas pela URE
 }
 export interface DivisaoPdf { total: number; alocados: number; divisoes: { nome: string; qtd: number }[] }
 
@@ -214,7 +215,7 @@ export function gerarEvolucaoSamPdf(d: DadosEvolucaoSam): void {
       margin: margemTabela,
       head: [['Etapa', ...cols.map(r => dataCurta(r.concluidoEm))]],
       body: [
-        ...etapas.map((et, i) => [`${i + 1}. ${et}`, ...cols.map(r => STATUS_PDF[r.valores[i] ?? ''].txt)]),
+        ...etapas.map((et, i) => [`${i + 1}. ${et}`, ...cols.map(r => `${STATUS_PDF[r.valores[i] ?? ''].txt}${r.originais?.[i] !== undefined ? ' *' : ''}`)]),
         ['Conclusão', ...cols.map(r => `${r.pct}%`)],
       ],
       theme: 'grid',
@@ -233,6 +234,9 @@ export function gerarEvolucaoSamPdf(d: DadosEvolucaoSam): void {
       },
     });
     posTabela();
+    if (cols.some(r => r.originais && Object.keys(r.originais).length)) {
+      texto('* Situação validada pela URE, que prevalece sobre a informada pela escola no formulário.', 7, [37, 99, 235]);
+    }
     if (respostas.length > MAX_COLUNAS_HISTORICO) texto(`Exibidas as últimas ${MAX_COLUNAS_HISTORICO} respostas de ${respostas.length}.`, 7, [148, 163, 184]);
   }
 

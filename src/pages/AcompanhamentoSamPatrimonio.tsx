@@ -17,7 +17,15 @@ import {
 // lê a planilha de respostas do OneDrive (link guardado só em secret).
 
 type Status = 'C' | 'I' | 'NA' | '';
-interface Resposta { id: string; escola: string; concluidoEm: string; data: string; valores: Status[] }
+interface Resposta {
+  id: string; escola: string; concluidoEm: string; data: string; valores: Status[];
+  // Etapas cuja situação foi substituída pela validação da URE: índice → valor que a escola informou.
+  originais?: Record<number, Status>;
+}
+interface Validacao {
+  id: string; school_id: string; etapa: string; etapa_chave: string; status: Exclude<Status, ''>;
+  observacao: string | null; validado_por_nome: string | null; validado_em: string;
+}
 interface Payload { etapas: string[]; respostas: Resposta[]; divisoes?: DivisaoEscola[]; atualizadoEm: string }
 
 interface RespostaCalc extends Resposta {
@@ -65,6 +73,32 @@ const fmtData = (iso: string) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/$
 const fmtCurta = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const diaSemana = (iso: string) => DIAS_SEMANA[dataLocal(iso).getDay()];
 
+const chaveEtapa = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+// timestamptz (UTC) → 'YYYY-MM-DDTHH:mm' no horário local, comparável com concluidoEm.
+const localIso = (ts: string) => { const d = new Date(ts); return `${isoLocal(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+// Aplica as validações da URE: cada uma vale a partir da resposta vigente no
+// momento da validação (a última enviada antes dela) e para todas as seguintes.
+function aplicarValidacoes(respostas: Resposta[], validacoes: Validacao[], etapas: string[]): Resposta[] {
+  if (!validacoes.length) return respostas;
+  const out = respostas.map(r => ({ ...r, valores: [...r.valores], originais: { ...(r.originais ?? {}) } }));
+  for (const v of validacoes) {
+    const i = etapas.findIndex(e => chaveEtapa(e) === v.etapa_chave);
+    if (i < 0) continue;
+    const quando = localIso(v.validado_em);
+    let inicio = 0;
+    out.forEach((r, k) => { if (r.concluidoEm <= quando) inicio = k; });
+    for (let k = inicio; k < out.length; k++) {
+      const r = out[k];
+      if (r.valores[i] === v.status) continue;
+      r.originais![i] = r.valores[i];
+      r.valores[i] = v.status;
+    }
+  }
+  return out;
+}
+
 function calcular(r: Resposta, etapas: string[]): RespostaCalc {
   const completas = r.valores.filter(v => v === 'C').length;
   const aplicaveis = r.valores.filter(v => v === 'C' || v === 'I').length;
@@ -95,6 +129,10 @@ export default function AcompanhamentoSamPatrimonio() {
   const [dados, setDados] = useState<Payload | null>(null);
   const [schools, setSchools] = useState<(SheetSchool & { ua_code?: string | null })[]>([]);
   const [aba, setAba] = useState<'formulario' | 'divisoes'>('formulario');
+  const [validacoes, setValidacoes] = useState<Validacao[]>([]);
+  const [perfil, setPerfil] = useState<{ id: string; role: string; nome: string } | null>(null);
+  const [salvandoVal, setSalvandoVal] = useState<string | null>(null);
+  const podeValidar = perfil?.role === 'regional_admin';
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [busca, setBusca] = useState('');
@@ -110,13 +148,16 @@ export default function AcompanhamentoSamPatrimonio() {
     setErro(null);
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      const [fn, sc, pf] = await Promise.all([
+      const [fn, sc, pf, vl] = await Promise.all([
         supabase.functions.invoke('sam-patrimonio-semanal', { body: { forcar } }),
         (supabase as any).from('schools').select('id, name, ua_code').order('name'),
-        user ? (supabase as any).from('profiles').select('role, school_id').eq('id', user.id).single() : Promise.resolve({ data: null }),
+        user ? (supabase as any).from('profiles').select('role, school_id, full_name').eq('id', user.id).single() : Promise.resolve({ data: null }),
+        (supabase as any).from('sam_etapas_validacao').select('*'),
       ]);
       const perfil = pf?.data;
       setMinhaEscolaId(perfil?.role === 'school_manager' && perfil.school_id ? String(perfil.school_id) : null);
+      setPerfil(user && perfil ? { id: user.id, role: String(perfil.role), nome: perfil.full_name || user.email || '' } : null);
+      setValidacoes(vl?.data || []);
       if (fn.error) {
         let msg = fn.error.message;
         try { const b = await (fn.error as any).context?.json?.(); if (b?.error) msg = b.error; } catch { /* mantém msg */ }
@@ -154,7 +195,7 @@ export default function AcompanhamentoSamPatrimonio() {
       const match = matchSchool(r.escola, schools);
       const chave = match ? `id:${match.id}` : `nm:${normalizeForMatch(r.escola)}`;
       if (!grupos.has(chave)) grupos.set(chave, { nome: match?.name ?? r.escola, respostas: [] });
-      grupos.get(chave)!.respostas.push(calcular(r, dados.etapas));
+      grupos.get(chave)!.respostas.push(r as RespostaCalc);
     }
     // Escolas cadastradas que nunca responderam.
     for (const s of schools) {
@@ -163,7 +204,9 @@ export default function AcompanhamentoSamPatrimonio() {
     }
 
     return Array.from(grupos.entries()).map(([chave, g]) => {
-      const respostas = g.respostas.sort((a, b) => a.concluidoEm.localeCompare(b.concluidoEm));
+      const ordenadas = g.respostas.sort((a, b) => a.concluidoEm.localeCompare(b.concluidoEm));
+      const vals = chave.startsWith('id:') ? validacoes.filter(v => `id:${v.school_id}` === chave) : [];
+      const respostas = aplicarValidacoes(ordenadas, vals, dados.etapas).map(r => calcular(r, dados.etapas));
       const ultima = respostas[respostas.length - 1] ?? null;
       const anterior = respostas[respostas.length - 2] ?? null;
       const dias = ultima ? Math.round((hoje.getTime() - dataLocal(ultima.concluidoEm).getTime()) / 86400000) : null;
@@ -174,7 +217,7 @@ export default function AcompanhamentoSamPatrimonio() {
       });
       return { chave, nome: g.nome, respostas, ultima, anterior, dias, situacao, porSemana };
     });
-  }, [dados, schools, semanas, hoje, ehEscola, minhaEscolaId]);
+  }, [dados, schools, semanas, hoje, ehEscola, minhaEscolaId, validacoes]);
 
   const comResposta = useMemo(() => escolas.filter(e => e.ultima), [escolas]);
 
@@ -228,6 +271,36 @@ export default function AcompanhamentoSamPatrimonio() {
   }, [escolas, busca, filtroSituacao, ordem]);
 
   const minha = ehEscola ? escolas[0] ?? null : null;
+
+  // Validação da URE (regional_admin) de uma etapa: '' remove a validação.
+  const validarEtapa = async (schoolId: string, etapa: string, status: Status, observacao?: string | null) => {
+    const etapa_chave = chaveEtapa(etapa);
+    const k = `${schoolId}|${etapa_chave}`;
+    setSalvandoVal(k);
+    try {
+      if (!status) {
+        const { error } = await (supabase as any).from('sam_etapas_validacao').delete().eq('school_id', schoolId).eq('etapa_chave', etapa_chave);
+        if (error) throw error;
+        setValidacoes(vs => vs.filter(v => !(v.school_id === schoolId && v.etapa_chave === etapa_chave)));
+      } else {
+        const atual = validacoes.find(v => v.school_id === schoolId && v.etapa_chave === etapa_chave);
+        const mudouStatus = !atual || atual.status !== status;
+        const { data, error } = await (supabase as any).from('sam_etapas_validacao').upsert({
+          school_id: schoolId, etapa, etapa_chave, status,
+          observacao: observacao !== undefined ? observacao : atual?.observacao ?? null,
+          validado_por: perfil?.id ?? null, validado_por_nome: perfil?.nome ?? null,
+          // Só "reinicia" a data quando muda a situação; editar a observação não mexe no histórico.
+          validado_em: mudouStatus ? new Date().toISOString() : atual!.validado_em,
+        }, { onConflict: 'school_id,etapa_chave' }).select().single();
+        if (error) throw error;
+        setValidacoes(vs => [...vs.filter(v => v.id !== data.id && !(v.school_id === schoolId && v.etapa_chave === etapa_chave)), data]);
+      }
+    } catch (e) {
+      alert(`Não foi possível salvar a validação: ${e instanceof Error ? e.message : (e as any)?.message ?? e}`);
+    } finally {
+      setSalvandoVal(null);
+    }
+  };
 
   // PDF de evolução da escola (para enviar por e-mail).
   const uaNorm = (s: unknown) => String(s ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
@@ -513,23 +586,75 @@ export default function AcompanhamentoSamPatrimonio() {
                                           {fmtCurta(r.concluidoEm)} <span className="text-slate-400">({diaSemana(r.concluidoEm)})</span>
                                         </th>
                                       ))}
+                                      <th className="px-2 py-1 text-slate-500 font-medium whitespace-nowrap text-left">Validação URE</th>
                                     </tr>
                                   </thead>
                                   <tbody>
-                                    {etapas.map((et, i) => (
+                                    {etapas.map((et, i) => {
+                                      const schoolId = e.chave.startsWith('id:') ? e.chave.slice(3) : null;
+                                      const val = schoolId ? validacoes.find(v => v.school_id === schoolId && v.etapa_chave === chaveEtapa(et)) : undefined;
+                                      const salvando = salvandoVal === `${schoolId}|${chaveEtapa(et)}`;
+                                      return (
                                       <tr key={et}>
                                         <td className="px-2 py-1 text-slate-600 whitespace-nowrap">{et}</td>
                                         {e.respostas.map(r => {
                                           const s = STATUS_CELL[r.valores[i] ?? ''];
-                                          return <td key={r.id} className={`px-2 py-1 text-center rounded ${s.cls}`}>{s.txt}</td>;
+                                          const orig = r.originais?.[i];
+                                          return (
+                                            <td
+                                              key={r.id}
+                                              className={`px-2 py-1 text-center rounded ${s.cls} ${orig !== undefined ? 'ring-2 ring-inset ring-blue-400' : ''}`}
+                                              title={orig !== undefined ? `Escola informou: ${STATUS_CELL[orig].txt} · validado pela URE${val?.validado_por_nome ? ` (${val.validado_por_nome})` : ''}` : undefined}
+                                            >
+                                              {s.txt}{orig !== undefined && <span className="ml-0.5 text-blue-600 font-bold">✓</span>}
+                                            </td>
+                                          );
                                         })}
+                                        <td className="px-2 py-1 whitespace-nowrap" onClick={ev => ev.stopPropagation()}>
+                                          {podeValidar && schoolId ? (
+                                            <div className="flex items-center gap-1">
+                                              <select
+                                                value={val?.status ?? ''}
+                                                disabled={salvando}
+                                                onChange={ev => validarEtapa(schoolId, et, ev.target.value as Status)}
+                                                className={`border rounded px-1 py-0.5 text-[11px] ${val ? 'border-blue-400 bg-blue-50 text-blue-800 font-semibold' : 'border-slate-200 text-slate-500'}`}
+                                                title={val ? `Validado por ${val.validado_por_nome ?? '—'} em ${new Date(val.validado_em).toLocaleString('pt-BR')}` : 'Validar a situação desta etapa (prevalece sobre a resposta da escola)'}
+                                              >
+                                                <option value="">Conforme a escola</option>
+                                                <option value="C">Completo (URE)</option>
+                                                <option value="I">Incompleto (URE)</option>
+                                                <option value="NA">Não se aplica (URE)</option>
+                                              </select>
+                                              {val && (
+                                                <input
+                                                  key={`${val.id}-${val.observacao ?? ''}`}
+                                                  defaultValue={val.observacao ?? ''}
+                                                  placeholder="Observação…"
+                                                  disabled={salvando}
+                                                  onBlur={ev => { if (ev.target.value.trim() !== (val.observacao ?? '')) validarEtapa(schoolId, et, val.status, ev.target.value.trim() || null); }}
+                                                  className="border border-slate-200 rounded px-1 py-0.5 text-[11px] w-40"
+                                                />
+                                              )}
+                                              {salvando && <Loader2 size={12} className="animate-spin text-slate-400" />}
+                                            </div>
+                                          ) : val ? (
+                                            <span
+                                              className="inline-block px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 font-semibold border border-blue-200"
+                                              title={`${val.validado_por_nome ?? 'URE'} em ${new Date(val.validado_em).toLocaleString('pt-BR')}${val.observacao ? ` · ${val.observacao}` : ''}`}
+                                            >
+                                              {STATUS_CELL[val.status].txt} (URE){val.observacao ? ` · ${val.observacao}` : ''}
+                                            </span>
+                                          ) : <span className="text-slate-300">—</span>}
+                                        </td>
                                       </tr>
-                                    ))}
+                                      );
+                                    })}
                                     <tr>
                                       <td className="px-2 py-1 font-semibold text-slate-700">Conclusão</td>
                                       {e.respostas.map(r => (
                                         <td key={r.id} className="px-2 py-1 text-center font-semibold text-slate-700">{r.pct}%</td>
                                       ))}
+                                      <td />
                                     </tr>
                                   </tbody>
                                 </table>
@@ -549,6 +674,7 @@ export default function AcompanhamentoSamPatrimonio() {
             <p className="px-4 py-3 text-xs text-slate-400 border-t border-slate-100">
               Conclusão = etapas completas ÷ etapas aplicáveis (exclui "Não se aplica"). Etapa atual = primeira etapa ainda incompleta, na ordem do formulário.
               Semanas de segunda a domingo; se a escola respondeu mais de uma vez na semana, vale a última resposta.
+              Células com ✓ foram validadas pela URE: a validação prevalece sobre a resposta da escola a partir da resposta vigente na data da validação.
             </p>
           </div>
         </>
