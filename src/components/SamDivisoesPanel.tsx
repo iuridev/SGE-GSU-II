@@ -14,6 +14,8 @@ export interface DivisaoEscola {
   divisoes: { nome: string; qtd: number }[];
 }
 
+export interface DiagnosticoDivisoes { abas: string[]; semColuna: { aba: string; colunas: string[] }[] }
+
 export interface EscolaUa { id: string; name: string; ua_code?: string | null }
 
 interface Linha {
@@ -35,10 +37,11 @@ function corPct(p: number) {
   return 'bg-red-500';
 }
 
-export default function SamDivisoesPanel({ divisoes, schools, ehEscola }: {
+export default function SamDivisoesPanel({ divisoes, schools, ehEscola, diagnostico }: {
   divisoes: DivisaoEscola[];
   schools: EscolaUa[];
   ehEscola: boolean;
+  diagnostico?: DiagnosticoDivisoes;
 }) {
   const [busca, setBusca] = useState('');
   const [filtro, setFiltro] = useState<'' | 'pendente' | 'completa' | 'sem_aba'>('');
@@ -128,6 +131,16 @@ export default function SamDivisoesPanel({ divisoes, schools, ehEscola }: {
 
   return (
     <div className="space-y-6">
+      {!ehEscola && !!diagnostico?.semColuna.length && (
+        <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-sm space-y-1">
+          <p className="font-semibold">Abas com código UA em que a coluna "Descrição da Divisão" não foi encontrada:</p>
+          {diagnostico.semColuna.map(a => (
+            <p key={a.aba} className="text-xs">
+              <b>{a.aba}</b> — {a.colunas.length ? <>colunas encontradas: {a.colunas.join(' · ')}</> : 'aba vazia'}
+            </p>
+          ))}
+        </div>
+      )}
       <div className={`grid grid-cols-2 ${ehEscola ? 'md:grid-cols-4' : 'md:grid-cols-5'} gap-4`}>
         {cards.map(c => (
           <div key={c.label} className="bg-white rounded-xl border border-slate-100 shadow-sm p-4">
@@ -267,6 +280,12 @@ export default function SamDivisoesPanel({ divisoes, schools, ehEscola }: {
         <p className="px-4 py-3 text-xs text-slate-400 border-t border-slate-100">
           Cada escola tem uma aba na planilha do SAM nomeada com o código UA. Item alocado = linha com a coluna "Descrição da Divisão" preenchida.
           A escola é vinculada à aba pelo código UA cadastrado na ficha da escola.
+          {!ehEscola && diagnostico && (
+            <details className="mt-1">
+              <summary className="cursor-pointer">Abas lidas da planilha ({diagnostico.abas.length})</summary>
+              <p className="mt-1 break-words">{diagnostico.abas.join(' · ')}</p>
+            </details>
+          )}
         </p>
       </div>
     </div>

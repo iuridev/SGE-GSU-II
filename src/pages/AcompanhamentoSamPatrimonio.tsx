@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { normalizeForMatch, matchSchool, type SheetSchool } from '../lib/obrasSheet';
-import SamDivisoesPanel, { type DivisaoEscola } from '../components/SamDivisoesPanel';
+import SamDivisoesPanel, { type DivisaoEscola, type DiagnosticoDivisoes } from '../components/SamDivisoesPanel';
 import { gerarEvolucaoSamPdf } from '../lib/samEvolucaoPdf';
 import {
   Loader2, RefreshCw, Search, ClipboardCheck, School, CalendarDays, AlertTriangle,
@@ -26,7 +26,7 @@ interface Validacao {
   id: string; school_id: string; etapa: string; etapa_chave: string; status: Exclude<Status, ''>;
   observacao: string | null; validado_por_nome: string | null; validado_em: string;
 }
-interface Payload { etapas: string[]; respostas: Resposta[]; divisoes?: DivisaoEscola[]; atualizadoEm: string }
+interface Payload { etapas: string[]; respostas: Resposta[]; divisoes?: DivisaoEscola[]; diagnosticoDivisoes?: DiagnosticoDivisoes; atualizadoEm: string }
 
 interface RespostaCalc extends Resposta {
   completas: number;
@@ -383,6 +383,7 @@ export default function AcompanhamentoSamPatrimonio() {
           divisoes={dados.divisoes ?? []}
           schools={ehEscola ? schools.filter(s => String(s.id) === minhaEscolaId) : schools}
           ehEscola={ehEscola}
+          diagnostico={dados.diagnosticoDivisoes}
         />
       )}
 
