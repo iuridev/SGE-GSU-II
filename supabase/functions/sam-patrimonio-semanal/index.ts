@@ -30,7 +30,18 @@ interface Resposta {
   valores: Status[]
 }
 
-let cache: { em: number; payload: { etapas: string[]; respostas: Resposta[]; atualizadoEm: string } } | null = null
+// Alocação dos itens em divisões: cada escola tem uma aba nomeada com o código
+// UA (ex.: "72030"), com o inventário do SAM e a coluna "Descrição da Divisão".
+// A escola precisa alocar todo item em alguma divisão (as divisões variam por escola).
+interface DivisaoEscola {
+  ua: string           // código UA sem zeros à esquerda ('' se a aba não tiver número no nome)
+  aba: string
+  total: number
+  alocados: number
+  divisoes: { nome: string; qtd: number }[] // maior → menor
+}
+
+let cache: { em: number; payload: { etapas: string[]; respostas: Resposta[]; divisoes: DivisaoEscola[]; atualizadoEm: string } } | null = null
 
 // Mesmo casamento de nome usado no front (src/lib/obrasSheet.ts): exato
 // primeiro, depois "um contém o outro".
@@ -140,6 +151,66 @@ function lerPlanilha(bytes: Uint8Array) {
   return { etapas, respostas }
 }
 
+// Valores que contam como "sem divisão".
+const SEM_DIVISAO = new Set(['', '-', '--', '—', '0', 'N/A', 'NA', 'SEM DIVISAO', 'NAO INFORMADO', 'NAO INFORMADA'])
+
+function lerDivisoes(bytes: Uint8Array): DivisaoEscola[] {
+  const wb = XLSX.read(bytes, { type: 'array', cellDates: false })
+  const saida: DivisaoEscola[] = []
+
+  for (const nome of wb.SheetNames) {
+    const linhas: unknown[][] = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: false, defval: '' })
+    // O cabeçalho pode não estar na 1ª linha (relatórios do SAM costumam ter título).
+    let iCab = -1, iDiv = -1
+    for (let i = 0; i < Math.min(linhas.length, 20) && iDiv < 0; i++) {
+      const j = (linhas[i] as unknown[]).findIndex(c => norm(c).includes('DESCRICAO DA DIVISAO'))
+      if (j >= 0) { iCab = i; iDiv = j }
+    }
+    if (iDiv < 0) continue // não é aba de escola
+
+    const contagem = new Map<string, { nome: string; qtd: number }>()
+    let total = 0, alocados = 0
+    for (const linha of linhas.slice(iCab + 1)) {
+      const celulas = (linha as unknown[]).map(c => String(c ?? '').trim())
+      const outras = celulas.filter((c, j) => j !== iDiv && c)
+      if (!outras.length) continue // linha vazia
+      if (norm(outras[0]).startsWith('TOTAL')) continue // rodapé
+      total++
+      const div = (celulas[iDiv] ?? '').replace(/\s+/g, ' ')
+      const chave = norm(div)
+      if (SEM_DIVISAO.has(chave)) continue
+      alocados++
+      const atual = contagem.get(chave)
+      if (atual) atual.qtd++
+      else contagem.set(chave, { nome: div, qtd: 1 })
+    }
+
+    saida.push({
+      ua: nome.match(/\d+/)?.[0].replace(/^0+(?=\d)/, '') ?? '',
+      aba: nome.trim(),
+      total,
+      alocados,
+      divisoes: Array.from(contagem.values()).sort((a, b) => b.qtd - a.qtd || a.nome.localeCompare(b.nome)),
+    })
+  }
+  return saida
+}
+
+async function baixarXlsx(link: string): Promise<Uint8Array> {
+  const resp = await fetch(urlDownload(link), { redirect: 'follow' })
+  if (!resp.ok) {
+    throw new Error(`Não foi possível baixar a planilha (HTTP ${resp.status}). Verifique se o link de compartilhamento continua ativo.`)
+  }
+  const bytes = new Uint8Array(await resp.arrayBuffer())
+  if (bytes.length > MAX_BYTES) throw new Error('Planilha maior que o limite permitido.')
+  if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) {
+    throw new Error('O link não devolveu um arquivo .xlsx (o compartilhamento pode ter mudado).')
+  }
+  return bytes
+}
+
+const uaNorm = (s: unknown) => String(s ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+
 Deno.serve(async (req) => {
   const cors = getCorsHeaders(req.headers.get('origin'))
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
@@ -165,10 +236,15 @@ Deno.serve(async (req) => {
     // A escola só recebe as próprias respostas.
     const responder = async (payload: NonNullable<typeof cache>['payload']) => {
       if (!ehEscola) return json(payload)
-      const { data: lista } = await supabase.from('schools').select('id, name')
+      const { data: lista } = await supabase.from('schools').select('id, name, ua_code')
       const escolas = (lista ?? []).map((e: { id: string; name: string }) => ({ id: String(e.id), n: normEscola(e.name ?? '') }))
       const minha = String(perfil.school_id)
-      return json({ ...payload, respostas: payload.respostas.filter(r => idDaEscola(r.escola, escolas) === minha) })
+      const minhaUa = uaNorm((lista ?? []).find((e: { id: string; ua_code: string | null }) => String(e.id) === minha)?.ua_code)
+      return json({
+        ...payload,
+        respostas: payload.respostas.filter(r => idDaEscola(r.escola, escolas) === minha),
+        divisoes: minhaUa ? payload.divisoes.filter(d => d.ua === minhaUa) : [],
+      })
     }
 
     const { forcar } = await req.json().catch(() => ({ forcar: false }))
@@ -176,18 +252,22 @@ Deno.serve(async (req) => {
 
     const link = Deno.env.get('SAM_PATRIMONIO_SEMANAL_URL') ?? ''
     if (!link) return json({ error: 'Planilha não configurada (secret SAM_PATRIMONIO_SEMANAL_URL).' }, 500)
+    // As abas por escola (código UA) podem estar na mesma planilha ou em outra,
+    // indicada pelo secret opcional SAM_PATRIMONIO_DIVISOES_URL.
+    const linkDiv = (Deno.env.get('SAM_PATRIMONIO_DIVISOES_URL') ?? '').trim()
 
-    const resp = await fetch(urlDownload(link), { redirect: 'follow' })
-    if (!resp.ok) {
-      return json({ error: `Não foi possível baixar a planilha (HTTP ${resp.status}). Verifique se o link de compartilhamento continua ativo.` }, 502)
+    let bytes: Uint8Array, bytesDiv: Uint8Array
+    try {
+      ;[bytes, bytesDiv] = await Promise.all([
+        baixarXlsx(link),
+        linkDiv && linkDiv !== link.trim() ? baixarXlsx(linkDiv) : Promise.resolve(new Uint8Array()),
+      ])
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e) }, 502)
     }
-    const bytes = new Uint8Array(await resp.arrayBuffer())
-    if (bytes.length > MAX_BYTES) return json({ error: 'Planilha maior que o limite permitido.' }, 413)
-    if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) {
-      return json({ error: 'O link não devolveu um arquivo .xlsx (o compartilhamento pode ter mudado).' }, 502)
-    }
+    if (!bytesDiv.length) bytesDiv = bytes
 
-    const payload = { ...lerPlanilha(bytes), atualizadoEm: new Date().toISOString() }
+    const payload = { ...lerPlanilha(bytes), divisoes: lerDivisoes(bytesDiv), atualizadoEm: new Date().toISOString() }
     cache = { em: Date.now(), payload }
     return responder(payload)
   } catch (e) {
