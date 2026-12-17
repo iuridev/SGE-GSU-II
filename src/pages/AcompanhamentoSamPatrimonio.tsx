@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { normalizeForMatch, matchSchool, type SheetSchool } from '../lib/obrasSheet';
+import SamDivisoesPanel, { type DivisaoEscola } from '../components/SamDivisoesPanel';
 import {
   Loader2, RefreshCw, Search, ClipboardCheck, School, CalendarDays, AlertTriangle,
-  TrendingUp, TrendingDown, Minus, ChevronDown, ChevronRight, CheckCircle2, Clock,
+  TrendingUp, TrendingDown, Minus, ChevronDown, ChevronRight, CheckCircle2, Clock, Boxes,
 } from 'lucide-react';
 import {
   ComposedChart, Bar, Line, BarChart, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
@@ -16,7 +17,7 @@ import {
 
 type Status = 'C' | 'I' | 'NA' | '';
 interface Resposta { id: string; escola: string; concluidoEm: string; data: string; valores: Status[] }
-interface Payload { etapas: string[]; respostas: Resposta[]; atualizadoEm: string }
+interface Payload { etapas: string[]; respostas: Resposta[]; divisoes?: DivisaoEscola[]; atualizadoEm: string }
 
 interface RespostaCalc extends Resposta {
   completas: number;
@@ -91,7 +92,8 @@ function corCelulaPct(p: number) {
 
 export default function AcompanhamentoSamPatrimonio() {
   const [dados, setDados] = useState<Payload | null>(null);
-  const [schools, setSchools] = useState<SheetSchool[]>([]);
+  const [schools, setSchools] = useState<(SheetSchool & { ua_code?: string | null })[]>([]);
+  const [aba, setAba] = useState<'formulario' | 'divisoes'>('formulario');
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [busca, setBusca] = useState('');
@@ -109,7 +111,7 @@ export default function AcompanhamentoSamPatrimonio() {
       const { data: { user } } = await supabase.auth.getUser();
       const [fn, sc, pf] = await Promise.all([
         supabase.functions.invoke('sam-patrimonio-semanal', { body: { forcar } }),
-        (supabase as any).from('schools').select('id, name').order('name'),
+        (supabase as any).from('schools').select('id, name, ua_code').order('name'),
         user ? (supabase as any).from('profiles').select('role, school_id').eq('id', user.id).single() : Promise.resolve({ data: null }),
       ]);
       const perfil = pf?.data;
@@ -267,6 +269,31 @@ export default function AcompanhamentoSamPatrimonio() {
       )}
 
       {dados && (
+        <div className="flex gap-1 border-b border-slate-200">
+          {([
+            { id: 'formulario', label: 'Formulário semanal', icon: <ClipboardCheck size={16} /> },
+            { id: 'divisoes', label: 'Alocação por divisão', icon: <Boxes size={16} /> },
+          ] as const).map(t => (
+            <button
+              key={t.id}
+              onClick={() => setAba(t.id)}
+              className={`flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${aba === t.id ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
+            >
+              {t.icon} {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {dados && aba === 'divisoes' && (
+        <SamDivisoesPanel
+          divisoes={dados.divisoes ?? []}
+          schools={ehEscola ? schools.filter(s => String(s.id) === minhaEscolaId) : schools}
+          ehEscola={ehEscola}
+        />
+      )}
+
+      {dados && aba === 'formulario' && (
         <>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             {(ehEscola ? [
