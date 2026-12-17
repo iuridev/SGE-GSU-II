@@ -2,9 +2,10 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { normalizeForMatch, matchSchool, type SheetSchool } from '../lib/obrasSheet';
 import SamDivisoesPanel, { type DivisaoEscola } from '../components/SamDivisoesPanel';
+import { gerarEvolucaoSamPdf } from '../lib/samEvolucaoPdf';
 import {
   Loader2, RefreshCw, Search, ClipboardCheck, School, CalendarDays, AlertTriangle,
-  TrendingUp, TrendingDown, Minus, ChevronDown, ChevronRight, CheckCircle2, Clock, Boxes,
+  TrendingUp, TrendingDown, Minus, ChevronDown, ChevronRight, CheckCircle2, Clock, Boxes, FileDown,
 } from 'lucide-react';
 import {
   ComposedChart, Bar, Line, BarChart, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
@@ -227,6 +228,15 @@ export default function AcompanhamentoSamPatrimonio() {
   }, [escolas, busca, filtroSituacao, ordem]);
 
   const minha = ehEscola ? escolas[0] ?? null : null;
+
+  // PDF de evolução da escola (para enviar por e-mail).
+  const uaNorm = (s: unknown) => String(s ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  const gerarPdf = (e: EscolaResumo) => {
+    const school = e.chave.startsWith('id:') ? schools.find(s => `id:${s.id}` === e.chave) : undefined;
+    const ua = uaNorm(school?.ua_code);
+    const divisao = ua ? (dados?.divisoes ?? []).find(d => d.ua === ua) ?? null : null;
+    gerarEvolucaoSamPdf({ escola: e.nome, ua: school?.ua_code ?? null, etapas, respostas: e.respostas, divisao });
+  };
   useEffect(() => { if (minha?.ultima) setAberta(minha.chave); }, [minha?.chave, minha?.ultima]);
 
   if (loading && !dados) {
@@ -252,6 +262,15 @@ export default function AcompanhamentoSamPatrimonio() {
             {dados?.atualizadoEm && <> · lido em {new Date(dados.atualizadoEm).toLocaleString('pt-BR')}</>}
           </p>
         </div>
+        <div className="flex items-center gap-2">
+        {ehEscola && minha && (
+          <button
+            onClick={() => gerarPdf(minha)}
+            className="flex items-center gap-2 px-3 py-2 text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors text-sm"
+          >
+            <FileDown size={16} /> PDF da evolução
+          </button>
+        )}
         <button
           onClick={() => carregar(true)}
           disabled={loading}
@@ -260,6 +279,7 @@ export default function AcompanhamentoSamPatrimonio() {
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
           Atualizar
         </button>
+        </div>
       </div>
 
       {erro && (
@@ -401,6 +421,7 @@ export default function AcompanhamentoSamPatrimonio() {
                     {semanas.map(w => (
                       <th key={w.ini} className="text-center px-1 py-2 font-medium normal-case" title={`Semana de ${fmtData(w.ini)} a ${fmtData(w.fim)}`}>{w.label}</th>
                     ))}
+                    <th className="text-center px-2 py-2">PDF</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -468,10 +489,19 @@ export default function AcompanhamentoSamPatrimonio() {
                               )}
                             </td>
                           ))}
+                          <td className="px-2 py-2.5 text-center">
+                            <button
+                              onClick={ev => { ev.stopPropagation(); gerarPdf(e); }}
+                              title="Gerar PDF da evolução da escola (para enviar por e-mail)"
+                              className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"
+                            >
+                              <FileDown size={16} />
+                            </button>
+                          </td>
                         </tr>
                         {expandida && (
                           <tr className="bg-slate-50/60">
-                            <td colSpan={5 + semanas.length} className="px-4 py-3">
+                            <td colSpan={6 + semanas.length} className="px-4 py-3">
                               <p className="text-xs text-slate-500 mb-2">Histórico de respostas da escola ({e.respostas.length})</p>
                               <div className="overflow-x-auto">
                                 <table className="text-[11px] border-separate border-spacing-0.5">
@@ -511,7 +541,7 @@ export default function AcompanhamentoSamPatrimonio() {
                     );
                   })}
                   {!lista.length && (
-                    <tr><td colSpan={5 + semanas.length} className="px-4 py-8 text-center text-slate-400">Nenhuma escola encontrada.</td></tr>
+                    <tr><td colSpan={6 + semanas.length} className="px-4 py-8 text-center text-slate-400">Nenhuma escola encontrada.</td></tr>
                   )}
                 </tbody>
               </table>
