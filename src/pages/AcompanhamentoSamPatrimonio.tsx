@@ -26,7 +26,20 @@ interface Validacao {
   id: string; school_id: string; etapa: string; etapa_chave: string; status: Exclude<Status, ''>;
   observacao: string | null; validado_por_nome: string | null; validado_em: string;
 }
-interface Payload { etapas: string[]; respostas: Resposta[]; divisoes?: DivisaoEscola[]; diagnosticoDivisoes?: DiagnosticoDivisoes; atualizadoEm: string }
+interface Payload { etapas: string[]; respostas: Resposta[]; abas?: string[]; abasUa?: string[]; atualizadoEm: string }
+
+const LOTE_ABAS = 20;   // abas de escola por chamada da edge function
+const LOTES_PARALELOS = 3;
+
+// Mensagem legível de erro de uma Edge Function (inclui o status HTTP).
+async function erroDaFuncao(err: any): Promise<string> {
+  const resp: Response | undefined = err?.context;
+  const status = resp?.status;
+  try { const b = await resp?.clone().json(); if (b?.error) return b.error; } catch { /* corpo não é JSON */ }
+  if (status === 546) return 'A leitura da planilha excedeu o limite de processamento do servidor (HTTP 546).';
+  if (status === 504) return 'A leitura da planilha demorou demais (HTTP 504). Tente novamente.';
+  return status ? `${err?.message ?? 'Erro'} (HTTP ${status})` : (err?.message ?? String(err));
+}
 
 interface RespostaCalc extends Resposta {
   completas: number;
@@ -129,6 +142,10 @@ export default function AcompanhamentoSamPatrimonio() {
   const [dados, setDados] = useState<Payload | null>(null);
   const [schools, setSchools] = useState<(SheetSchool & { ua_code?: string | null })[]>([]);
   const [aba, setAba] = useState<'formulario' | 'divisoes'>('formulario');
+  const [divisoes, setDivisoes] = useState<DivisaoEscola[]>([]);
+  const [diagnostico, setDiagnostico] = useState<DiagnosticoDivisoes | undefined>(undefined);
+  const [progressoDiv, setProgressoDiv] = useState<{ feitas: number; total: number } | null>(null);
+  const [erroDiv, setErroDiv] = useState<string | null>(null);
   const [validacoes, setValidacoes] = useState<Validacao[]>([]);
   const [perfil, setPerfil] = useState<{ id: string; role: string; nome: string } | null>(null);
   const [salvandoVal, setSalvandoVal] = useState<string | null>(null);
@@ -149,7 +166,7 @@ export default function AcompanhamentoSamPatrimonio() {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       const [fn, sc, pf, vl] = await Promise.all([
-        supabase.functions.invoke('sam-patrimonio-semanal', { body: { forcar } }),
+        supabase.functions.invoke('sam-patrimonio-semanal', { body: { forcar, parte: 'formulario' } }),
         (supabase as any).from('schools').select('id, name, ua_code').order('name'),
         user ? (supabase as any).from('profiles').select('role, school_id, full_name').eq('id', user.id).single() : Promise.resolve({ data: null }),
         (supabase as any).from('sam_etapas_validacao').select('*'),
@@ -158,19 +175,48 @@ export default function AcompanhamentoSamPatrimonio() {
       setMinhaEscolaId(perfil?.role === 'school_manager' && perfil.school_id ? String(perfil.school_id) : null);
       setPerfil(user && perfil ? { id: user.id, role: String(perfil.role), nome: perfil.full_name || user.email || '' } : null);
       setValidacoes(vl?.data || []);
-      if (fn.error) {
-        let msg = fn.error.message;
-        try { const b = await (fn.error as any).context?.json?.(); if (b?.error) msg = b.error; } catch { /* mantém msg */ }
-        throw new Error(msg);
-      }
+      if (fn.error) throw new Error(await erroDaFuncao(fn.error));
       if ((fn.data as any)?.error) throw new Error((fn.data as any).error);
-      setDados(fn.data as Payload);
+      const payload = fn.data as Payload;
+      setDados(payload);
       setSchools(sc?.data || []);
+      carregarDivisoes(payload);
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
+  };
+
+  // Abas das escolas (inventário do SAM) em lotes: a planilha é grande demais
+  // para uma única chamada da edge function.
+  const carregarDivisoes = async (payload: Payload) => {
+    const abasUa = payload.abasUa ?? [];
+    const lotes: string[][] = [];
+    for (let i = 0; i < abasUa.length; i += LOTE_ABAS) lotes.push(abasUa.slice(i, i + LOTE_ABAS));
+    setDivisoes([]);
+    setErroDiv(null);
+    setDiagnostico({ abas: payload.abas ?? [], semColuna: [] });
+    setProgressoDiv(lotes.length ? { feitas: 0, total: abasUa.length } : null);
+    const erros: string[] = [];
+    let proximo = 0;
+    const trabalhador = async () => {
+      while (proximo < lotes.length) {
+        const lote = lotes[proximo++];
+        const r = await supabase.functions.invoke('sam-patrimonio-semanal', { body: { parte: 'divisoes', abas: lote } });
+        if (r.error || (r.data as any)?.error) {
+          erros.push(`Abas ${lote[0]}…${lote[lote.length - 1]}: ${r.error ? await erroDaFuncao(r.error) : (r.data as any).error}`);
+        } else {
+          const d = r.data as { divisoes: DivisaoEscola[]; semColuna: DiagnosticoDivisoes['semColuna'] };
+          setDivisoes(v => [...v, ...d.divisoes]);
+          setDiagnostico(v => ({ abas: v?.abas ?? [], semColuna: [...(v?.semColuna ?? []), ...d.semColuna] }));
+        }
+        setProgressoDiv(p => (p ? { ...p, feitas: Math.min(p.total, p.feitas + lote.length) } : p));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(LOTES_PARALELOS, lotes.length) }, trabalhador));
+    setProgressoDiv(null);
+    if (erros.length) setErroDiv(erros.join(' · '));
   };
 
   useEffect(() => { carregar(); }, []);
@@ -307,7 +353,7 @@ export default function AcompanhamentoSamPatrimonio() {
   const gerarPdf = (e: EscolaResumo) => {
     const school = e.chave.startsWith('id:') ? schools.find(s => `id:${s.id}` === e.chave) : undefined;
     const ua = uaNorm(school?.ua_code);
-    const divisao = ua ? (dados?.divisoes ?? []).find(d => d.ua === ua) ?? null : null;
+    const divisao = ua ? divisoes.find(d => d.ua === ua) ?? null : null;
     gerarEvolucaoSamPdf({ escola: e.nome, ua: school?.ua_code ?? null, etapas, respostas: e.respostas, divisao });
   };
   useEffect(() => { if (minha?.ultima) setAberta(minha.chave); }, [minha?.chave, minha?.ultima]);
@@ -378,12 +424,22 @@ export default function AcompanhamentoSamPatrimonio() {
         </div>
       )}
 
+      {dados && aba === 'divisoes' && progressoDiv && (
+        <div className="p-3 rounded-xl border border-blue-200 bg-blue-50 text-blue-700 text-sm flex items-center gap-2">
+          <Loader2 size={16} className="animate-spin" /> Lendo as abas das escolas… {progressoDiv.feitas}/{progressoDiv.total}
+        </div>
+      )}
+      {dados && aba === 'divisoes' && erroDiv && (
+        <div className="p-3 rounded-xl border border-red-200 bg-red-50 text-red-700 text-sm flex items-start gap-2">
+          <AlertTriangle size={16} className="shrink-0 mt-0.5" /> Algumas abas não puderam ser lidas: {erroDiv}
+        </div>
+      )}
       {dados && aba === 'divisoes' && (
         <SamDivisoesPanel
-          divisoes={dados.divisoes ?? []}
+          divisoes={divisoes}
           schools={ehEscola ? schools.filter(s => String(s.id) === minhaEscolaId) : schools}
           ehEscola={ehEscola}
-          diagnostico={dados.diagnosticoDivisoes}
+          diagnostico={diagnostico}
         />
       )}
 

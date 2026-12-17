@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 // @ts-ignore
 import * as XLSX from 'npm:xlsx@0.18.5'
+import { unzipSync, zipSync, strFromU8 } from 'https://esm.sh/fflate@0.8.2'
 import { getCorsHeaders } from '../_shared/cors.ts'
 
 // Acompanhamento semanal do SAM Patrimônio: as escolas respondem um Microsoft
@@ -18,7 +19,8 @@ import { getCorsHeaders } from '../_shared/cors.ts'
 // feito aqui, para os dados das demais escolas nem chegarem ao navegador.
 
 const PERFIS_PERMITIDOS = ['regional_admin', 'manage_admin', 'admin', 'supervisor', 'dirigente', 'school_manager']
-const MAX_BYTES = 15 * 1024 * 1024
+const MAX_BYTES = 60 * 1024 * 1024
+const MAX_ABAS_POR_LOTE = 20
 const CACHE_TTL_MS = 2 * 60 * 1000
 
 type Status = 'C' | 'I' | 'NA' | ''
@@ -45,7 +47,74 @@ interface DivisaoEscola {
 // a coluna da divisão não foi encontrada (com as colunas que existem nela).
 interface DiagnosticoDivisoes { abas: string[]; semColuna: { aba: string; colunas: string[] }[] }
 
-let cache: { em: number; payload: { etapas: string[]; respostas: Resposta[]; divisoes: DivisaoEscola[]; diagnosticoDivisoes: DiagnosticoDivisoes; atualizadoEm: string } } | null = null
+// Cache por instância: o arquivo baixado e a leitura do formulário.
+let cacheArquivo: { em: number; link: string; bytes: Uint8Array } | null = null
+let cache: { em: number; payload: { etapas: string[]; respostas: Resposta[]; abas: string[]; atualizadoEm: string } } | null = null
+
+// Abas com código UA no nome (uma por escola, com o inventário do SAM).
+const ehAbaUa = (nome: string) => /^\s*\d{3,}/.test(nome)
+
+// ─── Leitura seletiva do .xlsx ────────────────────────────────────────────
+// A planilha tem uma aba de inventário por escola e ficou grande demais para
+// o SheetJS abrir inteira dentro do limite de CPU/memória da Edge Function.
+// Por isso o zip é aberto com o fflate, descompactando só as abas pedidas, e
+// o SheetJS recebe um .xlsx reduzido.
+function mapaDeAbas(bytes: Uint8Array): { nome: string; arquivo: string }[] {
+  const f = unzipSync(bytes, { filter: e => e.name === 'xl/workbook.xml' || e.name === 'xl/_rels/workbook.xml.rels' })
+  const wbXml = strFromU8(f['xl/workbook.xml'] ?? new Uint8Array())
+  const relsXml = strFromU8(f['xl/_rels/workbook.xml.rels'] ?? new Uint8Array())
+  const alvo = new Map<string, string>()
+  for (const m of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
+    const id = m[0].match(/\bId="([^"]+)"/)?.[1]
+    const t = m[0].match(/\bTarget="([^"]+)"/)?.[1]
+    if (id && t) alvo.set(id, t.startsWith('/') ? t.slice(1) : `xl/${t.replace(/^\.\//, '')}`)
+  }
+  const xmlDecode = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+  const abas: { nome: string; arquivo: string }[] = []
+  for (const m of wbXml.matchAll(/<(?:\w+:)?sheet\b[^>]*>/g)) {
+    const nome = m[0].match(/\bname="([^"]*)"/)?.[1]
+    const rid = m[0].match(/\br:id="([^"]+)"/)?.[1] ?? m[0].match(/\b\w+:id="([^"]+)"/)?.[1]
+    if (nome !== undefined && rid && alvo.has(rid)) abas.push({ nome: xmlDecode(nome), arquivo: alvo.get(rid)! })
+  }
+  return abas
+}
+
+function abrirAbas(bytes: Uint8Array, nomes: string[]): XLSX.WorkBook {
+  const abas = mapaDeAbas(bytes)
+  const querer = new Set(abas.filter(a => nomes.includes(a.nome)).map(a => a.arquivo))
+  const sheetRels = new Set([...querer].map(a => a.replace(/([^/]+)$/, '_rels/$1.rels')))
+  const files = unzipSync(bytes, {
+    filter: e => {
+      if (e.name.startsWith('xl/worksheets/_rels/')) return sheetRels.has(e.name)
+      if (e.name.startsWith('xl/worksheets/')) return querer.has(e.name)
+      // Imagens, desenhos e caches de tabela dinâmica não interessam.
+      return !/^xl\/(media|drawings|pivotCache|pivotTables|printerSettings|externalLinks)\//.test(e.name)
+    },
+  })
+  // Abas não descompactadas viram planilhas vazias.
+  for (const a of abas) {
+    if (!files[a.arquivo]) files[a.arquivo] = new TextEncoder().encode(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>')
+  }
+  for (const r of Object.keys(files)) {
+    if (r.startsWith('xl/worksheets/_rels/')) {
+      // Relações de aba que apontam para desenhos removidos atrapalham a leitura.
+      files[r] = new TextEncoder().encode(strFromU8(files[r]).replace(/<Relationship\b[^>]*(drawing|printerSettings|pivotTable)[^>]*\/>/gi, ''))
+    }
+  }
+  const reduzido = zipSync(files, { level: 0 })
+  return XLSX.read(reduzido, {
+    type: 'array', sheets: nomes, dense: true,
+    cellDates: false, cellFormula: false, cellHTML: false, cellStyles: false, cellText: false, cellNF: false,
+  })
+}
+
+async function obterArquivo(link: string, forcar: boolean): Promise<Uint8Array> {
+  if (!forcar && cacheArquivo && cacheArquivo.link === link && Date.now() - cacheArquivo.em < CACHE_TTL_MS) return cacheArquivo.bytes
+  const bytes = await baixarXlsx(link)
+  cacheArquivo = { em: Date.now(), link, bytes }
+  return bytes
+}
 
 // Mesmo casamento de nome usado no front (src/lib/obrasSheet.ts): exato
 // primeiro, depois "um contém o outro".
@@ -109,12 +178,12 @@ function rotuloEtapa(h: string): string {
     .trim()
 }
 
-function lerPlanilha(bytes: Uint8Array) {
-  const wb = XLSX.read(bytes, { type: 'array', cellDates: false })
+function lerPlanilha(wb: XLSX.WorkBook) {
   let etapas: string[] = []
   const porChave = new Map<string, Resposta>()
 
   for (const nome of wb.SheetNames) {
+    if (!wb.Sheets[nome]) continue
     const linhas: unknown[][] = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: true, defval: '' })
     if (!linhas.length) continue
     const cab = (linhas[0] as unknown[]).map(c => String(c ?? ''))
@@ -165,13 +234,13 @@ const ehColunaDivisao = (c: unknown) => {
   return n.includes('DIVISAO') && (n.includes('DESCRI') || n === 'DIVISAO')
 }
 
-function lerDivisoes(bytes: Uint8Array): { divisoes: DivisaoEscola[]; diagnostico: DiagnosticoDivisoes } {
-  const wb = XLSX.read(bytes, { type: 'array', cellDates: false })
+function lerDivisoes(wb: XLSX.WorkBook, nomes: string[]): { divisoes: DivisaoEscola[]; semColuna: DiagnosticoDivisoes['semColuna'] } {
   const saida: DivisaoEscola[] = []
-  const diagnostico: DiagnosticoDivisoes = { abas: [...wb.SheetNames], semColuna: [] }
+  const diagnostico: { semColuna: DiagnosticoDivisoes['semColuna'] } = { semColuna: [] }
 
-  for (const nome of wb.SheetNames) {
-    const linhas: unknown[][] = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: false, defval: '' })
+  for (const nome of nomes) {
+    if (!wb.Sheets[nome]) continue
+    const linhas: unknown[][] = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: true, defval: '' })
     // O cabeçalho pode não estar na 1ª linha (relatórios do SAM costumam ter título).
     let iCab = -1, iDiv = -1
     for (let i = 0; i < Math.min(linhas.length, 50) && iDiv < 0; i++) {
@@ -180,7 +249,7 @@ function lerDivisoes(bytes: Uint8Array): { divisoes: DivisaoEscola[]; diagnostic
     }
     if (iDiv < 0) {
       // Aba com código UA no nome mas sem a coluna: avisa a regional.
-      if (/^\s*\d{3,}/.test(nome)) {
+      if (ehAbaUa(nome)) {
         const primeira = (linhas.find(l => (l as unknown[]).some(c => String(c ?? '').trim())) ?? []) as unknown[]
         diagnostico.semColuna.push({ aba: nome, colunas: primeira.map(c => String(c ?? '').trim()).filter(Boolean).slice(0, 30) })
       }
@@ -212,7 +281,7 @@ function lerDivisoes(bytes: Uint8Array): { divisoes: DivisaoEscola[]; diagnostic
       divisoes: Array.from(contagem.values()).sort((a, b) => b.qtd - a.qtd || a.nome.localeCompare(b.nome)),
     })
   }
-  return { divisoes: saida, diagnostico }
+  return { divisoes: saida, semColuna: diagnostico.semColuna }
 }
 
 async function baixarXlsx(link: string): Promise<Uint8Array> {
@@ -252,45 +321,60 @@ Deno.serve(async (req) => {
     const ehEscola = perfil.role === 'school_manager'
     if (ehEscola && !perfil.school_id) return json({ error: 'Seu usuário não está vinculado a uma escola.' }, 403)
 
-    // A escola só recebe as próprias respostas.
-    const responder = async (payload: NonNullable<typeof cache>['payload']) => {
-      if (!ehEscola) return json(payload)
-      const { data: lista } = await supabase.from('schools').select('id, name, ua_code')
-      const escolas = (lista ?? []).map((e: { id: string; name: string }) => ({ id: String(e.id), n: normEscola(e.name ?? '') }))
-      const minha = String(perfil.school_id)
-      const minhaUa = uaNorm((lista ?? []).find((e: { id: string; ua_code: string | null }) => String(e.id) === minha)?.ua_code)
-      return json({
-        ...payload,
-        respostas: payload.respostas.filter(r => idDaEscola(r.escola, escolas) === minha),
-        divisoes: minhaUa ? payload.divisoes.filter(d => d.ua === minhaUa) : [],
-        diagnosticoDivisoes: { abas: [], semColuna: [] },
-      })
-    }
+    const corpo = await req.json().catch(() => ({}))
+    const forcar = !!corpo?.forcar
+    const parte: 'formulario' | 'divisoes' = corpo?.parte === 'divisoes' ? 'divisoes' : 'formulario'
 
-    const { forcar } = await req.json().catch(() => ({ forcar: false }))
-    if (!forcar && cache && Date.now() - cache.em < CACHE_TTL_MS) return responder(cache.payload)
+    // Dados da escola do usuário (school_manager só vê a própria).
+    let minha = '', minhaUa = ''
+    let escolasNorm: { id: string; n: string }[] = []
+    if (ehEscola) {
+      const { data: lista } = await supabase.from('schools').select('id, name, ua_code')
+      escolasNorm = (lista ?? []).map((e: { id: string; name: string }) => ({ id: String(e.id), n: normEscola(e.name ?? '') }))
+      minha = String(perfil.school_id)
+      minhaUa = uaNorm((lista ?? []).find((e: { id: string; ua_code: string | null }) => String(e.id) === minha)?.ua_code)
+    }
+    const abasDaEscola = (abas: string[]) => abas.filter(a => ehAbaUa(a) && (!ehEscola || (minhaUa && uaNorm(a.match(/\d+/)?.[0]) === minhaUa)))
 
     const link = Deno.env.get('SAM_PATRIMONIO_SEMANAL_URL') ?? ''
     if (!link) return json({ error: 'Planilha não configurada (secret SAM_PATRIMONIO_SEMANAL_URL).' }, 500)
     // As abas por escola (código UA) podem estar na mesma planilha ou em outra,
     // indicada pelo secret opcional SAM_PATRIMONIO_DIVISOES_URL.
-    const linkDiv = (Deno.env.get('SAM_PATRIMONIO_DIVISOES_URL') ?? '').trim()
+    const linkDiv = (Deno.env.get('SAM_PATRIMONIO_DIVISOES_URL') ?? '').trim() || link
 
-    let bytes: Uint8Array, bytesDiv: Uint8Array
-    try {
-      ;[bytes, bytesDiv] = await Promise.all([
-        baixarXlsx(link),
-        linkDiv && linkDiv !== link.trim() ? baixarXlsx(linkDiv) : Promise.resolve(new Uint8Array()),
-      ])
-    } catch (e) {
-      return json({ error: e instanceof Error ? e.message : String(e) }, 502)
+    // ── Parte 2: abas das escolas (em lotes, pedidos pelo front) ──
+    if (parte === 'divisoes') {
+      let bytes: Uint8Array
+      try { bytes = await obterArquivo(linkDiv, false) } catch (e) { return json({ error: e instanceof Error ? e.message : String(e) }, 502) }
+      const todas = mapaDeAbas(bytes).map(a => a.nome)
+      const pedidas: string[] = Array.isArray(corpo?.abas) ? corpo.abas.map(String) : todas
+      const nomes = abasDaEscola(todas).filter(a => pedidas.includes(a)).slice(0, MAX_ABAS_POR_LOTE)
+      if (!nomes.length) return json({ divisoes: [], semColuna: [] })
+      const r = lerDivisoes(abrirAbas(bytes, nomes), nomes)
+      return json(ehEscola ? { divisoes: r.divisoes, semColuna: [] } : r)
     }
-    if (!bytesDiv.length) bytesDiv = bytes
 
-    const div = lerDivisoes(bytesDiv)
-    const payload = { ...lerPlanilha(bytes), divisoes: div.divisoes, diagnosticoDivisoes: div.diagnostico, atualizadoEm: new Date().toISOString() }
-    cache = { em: Date.now(), payload }
-    return responder(payload)
+    // ── Parte 1: respostas do formulário + lista de abas ──
+    if (forcar || !cache || Date.now() - cache.em >= CACHE_TTL_MS) {
+      let bytes: Uint8Array, bytesDiv: Uint8Array
+      try {
+        bytes = await obterArquivo(link, forcar)
+        bytesDiv = linkDiv === link ? bytes : await obterArquivo(linkDiv, forcar)
+      } catch (e) {
+        return json({ error: e instanceof Error ? e.message : String(e) }, 502)
+      }
+      const nomesForm = mapaDeAbas(bytes).map(a => a.nome).filter(n => !ehAbaUa(n))
+      const abas = mapaDeAbas(bytesDiv).map(a => a.nome)
+      cache = { em: Date.now(), payload: { ...lerPlanilha(abrirAbas(bytes, nomesForm)), abas, atualizadoEm: new Date().toISOString() } }
+    }
+    const payload = cache.payload
+    if (!ehEscola) return json({ ...payload, abasUa: abasDaEscola(payload.abas) })
+    return json({
+      ...payload,
+      abas: [],
+      abasUa: abasDaEscola(payload.abas),
+      respostas: payload.respostas.filter(r => idDaEscola(r.escola, escolasNorm) === minha),
+    })
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }
