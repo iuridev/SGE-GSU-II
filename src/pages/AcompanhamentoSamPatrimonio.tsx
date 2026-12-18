@@ -28,8 +28,8 @@ interface Validacao {
 }
 interface Payload { etapas: string[]; respostas: Resposta[]; abas?: string[]; abasUa?: string[]; atualizadoEm: string }
 
-const LOTE_ABAS = 20;   // abas de escola por chamada da edge function
-const LOTES_PARALELOS = 3;
+const LOTE_ABAS = 10;   // abas de escola por chamada da edge function
+const LOTES_PARALELOS = 4;
 
 // Mensagem legível de erro de uma Edge Function (inclui o status HTTP).
 async function erroDaFuncao(err: any): Promise<string> {
@@ -204,8 +204,13 @@ export default function AcompanhamentoSamPatrimonio() {
       while (proximo < lotes.length) {
         const lote = lotes[proximo++];
         const r = await supabase.functions.invoke('sam-patrimonio-semanal', { body: { parte: 'divisoes', abas: lote } });
+        if ((r.error || (r.data as any)?.error) && lote.length > 1) {
+          // Lote pesado demais: tenta de novo aba por aba.
+          lotes.push(...lote.map(a => [a]));
+          continue;
+        }
         if (r.error || (r.data as any)?.error) {
-          erros.push(`Abas ${lote[0]}…${lote[lote.length - 1]}: ${r.error ? await erroDaFuncao(r.error) : (r.data as any).error}`);
+          erros.push(`Aba ${lote[0]}: ${r.error ? await erroDaFuncao(r.error) : (r.data as any).error}`);
         } else {
           const d = r.data as { divisoes: DivisaoEscola[]; semColuna: DiagnosticoDivisoes['semColuna'] };
           setDivisoes(v => [...v, ...d.divisoes]);
