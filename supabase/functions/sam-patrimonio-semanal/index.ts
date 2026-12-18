@@ -371,6 +371,8 @@ Deno.serve(async (req) => {
       }
       const nomesForm = mapaDeAbas(bytes).map(a => a.nome).filter(n => !ehAbaUa(n))
       const abas = mapaDeAbas(bytesDiv).map(a => a.nome)
+      // Só os nomes das abas (nada do conteúdo), para diagnóstico nos logs da função.
+      console.log(`[sam] ${abas.length} abas lidas; com código UA: ${abas.filter(ehAbaUa).length}; demais: ${abas.filter(n => !ehAbaUa(n)).join(' | ')}`)
       cache = { em: Date.now(), payload: { ...lerPlanilha(abrirAbas(bytes, nomesForm)), abas, atualizadoEm: new Date().toISOString() } }
     }
     const payload = cache.payload

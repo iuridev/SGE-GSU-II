@@ -23,9 +23,19 @@ interface Linha {
   nome: string;
   ua: string;
   vinculada: boolean;
-  dados: DivisaoEscola | null; // null = aba ainda não criada
+  dados: DivisaoEscola | null; // null = sem dados lidos (ver `motivo`)
   pct: number | null;
+  motivo?: string;             // por que não há dados
 }
+
+// Mesma regra da edge function: número de 5+ dígitos em qualquer posição do
+// nome da aba, ou 3+ dígitos no início (abas de data não entram).
+export const uaDaAba = (nome: string): string => {
+  const n = nome.match(/(?<!\d)\d{5,}(?!\d)/)?.[0] ?? nome.match(/^\s*(\d{3,})(?![\d/-])/)?.[1] ?? '';
+  return n.replace(/^0+(?=\d)/, '');
+};
+// Abas do Forms (corrente e arquivos por data) — não são abas de escola.
+const ehAbaFormulario = (nome: string) => /^sheet\d*$/i.test(nome.trim()) || /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/.test(nome.trim());
 
 const uaNorm = (s: unknown) => String(s ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
 const pctDe = (d: DivisaoEscola) => (d.total ? Math.round((d.alocados / d.total) * 1000) / 10 : 0);
@@ -37,11 +47,13 @@ function corPct(p: number) {
   return 'bg-red-500';
 }
 
-export default function SamDivisoesPanel({ divisoes, schools, ehEscola, diagnostico }: {
+export default function SamDivisoesPanel({ divisoes, schools, ehEscola, diagnostico, lidoEm, carregando }: {
   divisoes: DivisaoEscola[];
   schools: EscolaUa[];
   ehEscola: boolean;
   diagnostico?: DiagnosticoDivisoes;
+  lidoEm?: string;
+  carregando?: boolean;
 }) {
   const [busca, setBusca] = useState('');
   const [filtro, setFiltro] = useState<'' | 'pendente' | 'completa' | 'sem_aba'>('');
@@ -53,11 +65,21 @@ export default function SamDivisoesPanel({ divisoes, schools, ehEscola, diagnost
     for (const d of divisoes) if (d.ua && !porUa.has(d.ua)) porUa.set(d.ua, d);
     const usadas = new Set<string>();
     const out: Linha[] = [];
+    const hora = lidoEm ? new Date(lidoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
     for (const s of schools) {
       const ua = uaNorm(s.ua_code);
       const d = ua ? porUa.get(ua) ?? null : null;
       if (d) usadas.add(d.ua);
-      out.push({ chave: `id:${s.id}`, nome: s.name, ua, vinculada: true, dados: d, pct: d ? pctDe(d) : null });
+      let motivo: string | undefined;
+      if (!d) {
+        const abaDaEscola = ua ? (diagnostico?.abas ?? []).find(a => uaDaAba(a) === ua) : undefined;
+        const semCol = abaDaEscola ? diagnostico?.semColuna.find(x => x.aba === abaDaEscola) : undefined;
+        if (!ua) motivo = 'Código UA não cadastrado na ficha da escola';
+        else if (semCol) motivo = `Aba "${semCol.aba}" encontrada, mas sem a coluna "Descrição da Divisão"${semCol.colunas.length ? ` — colunas: ${semCol.colunas.slice(0, 8).join(' · ')}` : ' (aba vazia)'}`;
+        else if (abaDaEscola) motivo = carregando ? `Lendo a aba "${abaDaEscola}"…` : `Aba "${abaDaEscola}" encontrada, mas não foi possível lê-la (veja o aviso acima)`;
+        else motivo = `Nenhuma aba com o código ${ua} na planilha${hora ? ` (lida em ${hora})` : ''}`;
+      }
+      out.push({ chave: `id:${s.id}`, nome: s.name, ua, vinculada: true, dados: d, pct: d ? pctDe(d) : null, motivo });
     }
     // Abas cujo código UA não bate com nenhuma escola cadastrada.
     for (const d of divisoes) {
@@ -65,7 +87,12 @@ export default function SamDivisoesPanel({ divisoes, schools, ehEscola, diagnost
       out.push({ chave: `aba:${d.aba}`, nome: `Aba "${d.aba}"`, ua: d.ua, vinculada: false, dados: d, pct: pctDe(d) });
     }
     return out;
-  }, [divisoes, schools, ehEscola]);
+  }, [divisoes, schools, ehEscola, diagnostico, lidoEm, carregando]);
+
+  // Abas que não parecem nem do formulário nem de escola (ex.: nomeada só com o nome da escola).
+  const abasNaoReconhecidas = useMemo(
+    () => (diagnostico?.abas ?? []).filter(a => !uaDaAba(a) && !ehAbaFormulario(a)),
+    [diagnostico]);
 
   const comAba = useMemo(() => linhas.filter(l => l.dados), [linhas]);
 
@@ -131,6 +158,13 @@ export default function SamDivisoesPanel({ divisoes, schools, ehEscola, diagnost
 
   return (
     <div className="space-y-6">
+      {!ehEscola && abasNaoReconhecidas.length > 0 && (
+        <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-sm">
+          <p className="font-semibold">Abas sem código UA no nome (não são ligadas a nenhuma escola):</p>
+          <p className="text-xs mt-1">{abasNaoReconhecidas.join(' · ')}</p>
+          <p className="text-xs mt-1">Renomeie a aba com o código UA da escola (ex.: 63898) para ela ser lida. Se for uma aba do formulário, ignore.</p>
+        </div>
+      )}
       {!ehEscola && !!diagnostico?.semColuna.length && (
         <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-sm space-y-1">
           <p className="font-semibold">Abas com código UA em que a coluna "Descrição da Divisão" não foi encontrada:</p>
@@ -172,7 +206,7 @@ export default function SamDivisoesPanel({ divisoes, schools, ehEscola, diagnost
               <option value="">Todas as escolas</option>
               <option value="pendente">Com itens sem divisão</option>
               <option value="completa">100% alocadas</option>
-              <option value="sem_aba">Aba ainda não criada ({kpis.cadastradas - linhas.filter(l => l.vinculada && l.dados).length})</option>
+              <option value="sem_aba">Sem dados de divisão ({kpis.cadastradas - linhas.filter(l => l.vinculada && l.dados).length})</option>
             </select>
             <select value={ordem} onChange={e => setOrdem(e.target.value as typeof ordem)} className="px-3 py-2 border border-slate-200 rounded-lg text-sm">
               <option value="pct">Menor % alocado</option>
@@ -229,8 +263,8 @@ export default function SamDivisoesPanel({ divisoes, schools, ehEscola, diagnost
                         </td>
                         <td className="px-4 py-2.5 text-right">{d.divisoes.length}</td>
                       </>) : (
-                        <td colSpan={5} className="px-3 py-2.5 text-xs text-slate-400">
-                          {l.ua ? 'Aba ainda não criada na planilha' : 'Código UA não cadastrado na ficha da escola'}
+                        <td colSpan={5} className={`px-3 py-2.5 text-xs ${l.motivo?.startsWith('Aba "') && !l.motivo.startsWith('Lendo') ? 'text-amber-700' : 'text-slate-400'}`}>
+                          {l.motivo}
                         </td>
                       )}
                     </tr>

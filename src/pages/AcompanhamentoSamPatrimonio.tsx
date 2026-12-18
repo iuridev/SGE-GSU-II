@@ -440,6 +440,8 @@ export default function AcompanhamentoSamPatrimonio() {
           schools={ehEscola ? schools.filter(s => String(s.id) === minhaEscolaId) : schools}
           ehEscola={ehEscola}
           diagnostico={diagnostico}
+          lidoEm={dados.atualizadoEm}
+          carregando={!!progressoDiv}
         />
       )}
 
