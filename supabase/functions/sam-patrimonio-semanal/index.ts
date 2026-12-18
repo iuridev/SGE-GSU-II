@@ -1,7 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-// @ts-ignore
-import * as XLSX from 'npm:xlsx@0.18.5'
-import { unzipSync, zipSync, strFromU8 } from 'https://esm.sh/fflate@0.8.2'
+import { mapaDeAbas, lerAbas, type Celula } from './xlsxLeve.ts'
 import { getCorsHeaders } from '../_shared/cors.ts'
 
 // Acompanhamento semanal do SAM Patrimônio: as escolas respondem um Microsoft
@@ -20,7 +18,7 @@ import { getCorsHeaders } from '../_shared/cors.ts'
 
 const PERFIS_PERMITIDOS = ['regional_admin', 'manage_admin', 'admin', 'supervisor', 'dirigente', 'school_manager']
 const MAX_BYTES = 60 * 1024 * 1024
-const MAX_ABAS_POR_LOTE = 20
+const MAX_ABAS_POR_LOTE = 10
 const CACHE_TTL_MS = 2 * 60 * 1000
 
 type Status = 'C' | 'I' | 'NA' | ''
@@ -60,60 +58,8 @@ const uaDaAba = (nome: string): string => {
 }
 const ehAbaUa = (nome: string) => uaDaAba(nome) !== ''
 
-// ─── Leitura seletiva do .xlsx ────────────────────────────────────────────
-// A planilha tem uma aba de inventário por escola e ficou grande demais para
-// o SheetJS abrir inteira dentro do limite de CPU/memória da Edge Function.
-// Por isso o zip é aberto com o fflate, descompactando só as abas pedidas, e
-// o SheetJS recebe um .xlsx reduzido.
-function mapaDeAbas(bytes: Uint8Array): { nome: string; arquivo: string }[] {
-  const f = unzipSync(bytes, { filter: e => e.name === 'xl/workbook.xml' || e.name === 'xl/_rels/workbook.xml.rels' })
-  const wbXml = strFromU8(f['xl/workbook.xml'] ?? new Uint8Array())
-  const relsXml = strFromU8(f['xl/_rels/workbook.xml.rels'] ?? new Uint8Array())
-  const alvo = new Map<string, string>()
-  for (const m of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
-    const id = m[0].match(/\bId="([^"]+)"/)?.[1]
-    const t = m[0].match(/\bTarget="([^"]+)"/)?.[1]
-    if (id && t) alvo.set(id, t.startsWith('/') ? t.slice(1) : `xl/${t.replace(/^\.\//, '')}`)
-  }
-  const xmlDecode = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
-  const abas: { nome: string; arquivo: string }[] = []
-  for (const m of wbXml.matchAll(/<(?:\w+:)?sheet\b[^>]*>/g)) {
-    const nome = m[0].match(/\bname="([^"]*)"/)?.[1]
-    const rid = m[0].match(/\br:id="([^"]+)"/)?.[1] ?? m[0].match(/\b\w+:id="([^"]+)"/)?.[1]
-    if (nome !== undefined && rid && alvo.has(rid)) abas.push({ nome: xmlDecode(nome), arquivo: alvo.get(rid)! })
-  }
-  return abas
-}
-
-function abrirAbas(bytes: Uint8Array, nomes: string[]): XLSX.WorkBook {
-  const abas = mapaDeAbas(bytes)
-  const querer = new Set(abas.filter(a => nomes.includes(a.nome)).map(a => a.arquivo))
-  const sheetRels = new Set([...querer].map(a => a.replace(/([^/]+)$/, '_rels/$1.rels')))
-  const files = unzipSync(bytes, {
-    filter: e => {
-      if (e.name.startsWith('xl/worksheets/_rels/')) return sheetRels.has(e.name)
-      if (e.name.startsWith('xl/worksheets/')) return querer.has(e.name)
-      // Imagens, desenhos e caches de tabela dinâmica não interessam.
-      return !/^xl\/(media|drawings|pivotCache|pivotTables|printerSettings|externalLinks)\//.test(e.name)
-    },
-  })
-  // Abas não descompactadas viram planilhas vazias.
-  for (const a of abas) {
-    if (!files[a.arquivo]) files[a.arquivo] = new TextEncoder().encode(
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>')
-  }
-  for (const r of Object.keys(files)) {
-    if (r.startsWith('xl/worksheets/_rels/')) {
-      // Relações de aba que apontam para desenhos removidos atrapalham a leitura.
-      files[r] = new TextEncoder().encode(strFromU8(files[r]).replace(/<Relationship\b[^>]*(drawing|printerSettings|pivotTable)[^>]*\/>/gi, ''))
-    }
-  }
-  const reduzido = zipSync(files, { level: 0 })
-  return XLSX.read(reduzido, {
-    type: 'array', sheets: nomes, dense: true,
-    cellDates: false, cellFormula: false, cellHTML: false, cellStyles: false, cellText: false, cellNF: false,
-  })
-}
+// A leitura do .xlsx fica em ./xlsxLeve.ts (leitor mínimo, sem SheetJS: a
+// planilha com uma aba de inventário por escola estourava o limite de CPU).
 
 async function obterArquivo(link: string, forcar: boolean): Promise<Uint8Array> {
   if (!forcar && cacheArquivo && cacheArquivo.link === link && Date.now() - cacheArquivo.em < CACHE_TTL_MS) return cacheArquivo.bytes
@@ -184,13 +130,11 @@ function rotuloEtapa(h: string): string {
     .trim()
 }
 
-function lerPlanilha(wb: XLSX.WorkBook) {
+function lerPlanilha(abas: Map<string, Celula[][]>) {
   let etapas: string[] = []
   const porChave = new Map<string, Resposta>()
 
-  for (const nome of wb.SheetNames) {
-    if (!wb.Sheets[nome]) continue
-    const linhas: unknown[][] = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: true, defval: '' })
+  for (const linhas of abas.values()) {
     if (!linhas.length) continue
     const cab = (linhas[0] as unknown[]).map(c => String(c ?? ''))
     const cabN = cab.map(norm)
@@ -240,13 +184,13 @@ const ehColunaDivisao = (c: unknown) => {
   return n.includes('DIVISAO') && (n.includes('DESCRI') || n === 'DIVISAO')
 }
 
-function lerDivisoes(wb: XLSX.WorkBook, nomes: string[]): { divisoes: DivisaoEscola[]; semColuna: DiagnosticoDivisoes['semColuna'] } {
+function lerDivisoes(abas: Map<string, Celula[][]>, nomes: string[]): { divisoes: DivisaoEscola[]; semColuna: DiagnosticoDivisoes['semColuna'] } {
   const saida: DivisaoEscola[] = []
   const diagnostico: { semColuna: DiagnosticoDivisoes['semColuna'] } = { semColuna: [] }
 
   for (const nome of nomes) {
-    if (!wb.Sheets[nome]) continue
-    const linhas: unknown[][] = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: true, defval: '' })
+    const linhas = abas.get(nome)
+    if (!linhas) continue
     // O cabeçalho pode não estar na 1ª linha (relatórios do SAM costumam ter título).
     let iCab = -1, iDiv = -1
     for (let i = 0; i < Math.min(linhas.length, 50) && iDiv < 0; i++) {
@@ -352,11 +296,11 @@ Deno.serve(async (req) => {
     if (parte === 'divisoes') {
       let bytes: Uint8Array
       try { bytes = await obterArquivo(linkDiv, false) } catch (e) { return json({ error: e instanceof Error ? e.message : String(e) }, 502) }
-      const todas = mapaDeAbas(bytes).map(a => a.nome)
+      const todas = (await mapaDeAbas(bytes)).map(a => a.nome)
       const pedidas: string[] = Array.isArray(corpo?.abas) ? corpo.abas.map(String) : todas
       const nomes = abasDaEscola(todas).filter(a => pedidas.includes(a)).slice(0, MAX_ABAS_POR_LOTE)
       if (!nomes.length) return json({ divisoes: [], semColuna: [] })
-      const r = lerDivisoes(abrirAbas(bytes, nomes), nomes)
+      const r = lerDivisoes(await lerAbas(bytes, nomes), nomes)
       return json(ehEscola ? { divisoes: r.divisoes, semColuna: [] } : r)
     }
 
@@ -369,11 +313,11 @@ Deno.serve(async (req) => {
       } catch (e) {
         return json({ error: e instanceof Error ? e.message : String(e) }, 502)
       }
-      const nomesForm = mapaDeAbas(bytes).map(a => a.nome).filter(n => !ehAbaUa(n))
-      const abas = mapaDeAbas(bytesDiv).map(a => a.nome)
+      const nomesForm = (await mapaDeAbas(bytes)).map(a => a.nome).filter(n => !ehAbaUa(n))
+      const abas = (await mapaDeAbas(bytesDiv)).map(a => a.nome)
       // Só os nomes das abas (nada do conteúdo), para diagnóstico nos logs da função.
       console.log(`[sam] ${abas.length} abas lidas; com código UA: ${abas.filter(ehAbaUa).length}; demais: ${abas.filter(n => !ehAbaUa(n)).join(' | ')}`)
-      cache = { em: Date.now(), payload: { ...lerPlanilha(abrirAbas(bytes, nomesForm)), abas, atualizadoEm: new Date().toISOString() } }
+      cache = { em: Date.now(), payload: { ...lerPlanilha(await lerAbas(bytes, nomesForm)), abas, atualizadoEm: new Date().toISOString() } }
     }
     const payload = cache.payload
     if (!ehEscola) return json({ ...payload, abasUa: abasDaEscola(payload.abas) })
