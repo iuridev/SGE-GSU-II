@@ -52,7 +52,13 @@ let cacheArquivo: { em: number; link: string; bytes: Uint8Array } | null = null
 let cache: { em: number; payload: { etapas: string[]; respostas: Resposta[]; abas: string[]; atualizadoEm: string } } | null = null
 
 // Abas com código UA no nome (uma por escola, com o inventário do SAM).
-const ehAbaUa = (nome: string) => /^\s*\d{3,}/.test(nome)
+// Aceita "63898", "063898", "UA 63898", "ALAYDE - 63898"… (número de 5+ dígitos
+// em qualquer posição, ou 3+ dígitos no início). Abas de data ("12-11-2026") não entram.
+const uaDaAba = (nome: string): string => {
+  const longo = nome.match(/(?<!\d)\d{5,}(?!\d)/)?.[0] ?? nome.match(/^\s*(\d{3,})(?![\d\/-])/)?.[1] ?? ''
+  return longo.replace(/^0+(?=\d)/, '')
+}
+const ehAbaUa = (nome: string) => uaDaAba(nome) !== ''
 
 // ─── Leitura seletiva do .xlsx ────────────────────────────────────────────
 // A planilha tem uma aba de inventário por escola e ficou grande demais para
@@ -274,7 +280,7 @@ function lerDivisoes(wb: XLSX.WorkBook, nomes: string[]): { divisoes: DivisaoEsc
     }
 
     saida.push({
-      ua: nome.match(/\d+/)?.[0].replace(/^0+(?=\d)/, '') ?? '',
+      ua: uaDaAba(nome),
       aba: nome.trim(),
       total,
       alocados,
@@ -334,7 +340,7 @@ Deno.serve(async (req) => {
       minha = String(perfil.school_id)
       minhaUa = uaNorm((lista ?? []).find((e: { id: string; ua_code: string | null }) => String(e.id) === minha)?.ua_code)
     }
-    const abasDaEscola = (abas: string[]) => abas.filter(a => ehAbaUa(a) && (!ehEscola || (minhaUa && uaNorm(a.match(/\d+/)?.[0]) === minhaUa)))
+    const abasDaEscola = (abas: string[]) => abas.filter(a => ehAbaUa(a) && (!ehEscola || (minhaUa && uaDaAba(a) === minhaUa)))
 
     const link = Deno.env.get('SAM_PATRIMONIO_SEMANAL_URL') ?? ''
     if (!link) return json({ error: 'Planilha não configurada (secret SAM_PATRIMONIO_SEMANAL_URL).' }, 500)
