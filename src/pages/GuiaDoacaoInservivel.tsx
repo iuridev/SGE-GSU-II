@@ -9,6 +9,7 @@ import {
   MAPA_LARGURAS, MAPA_LINHAS, MAPA_NOTA, MODELOS, numeroItem, gerarPdfEditavel, gerarWord, textoModelo,
 } from '../lib/guiaInservivelModelos';
 import type { Alinh, Bloco } from '../lib/guiaInservivelModelos';
+import { LinkPublicoGuia } from '../components/LinkPublicoGuia';
 
 const CHECKLIST_KEY = 'guia-inservivel-checklist-v1';
 
@@ -309,7 +310,7 @@ function TituloSecao({ id, num, titulo, intro }: { id: string; num: string; titu
   );
 }
 
-export default function GuiaDoacaoInservivel() {
+export default function GuiaDoacaoInservivel({ publico = false }: { publico?: boolean }) {
   const [etapaAtiva, setEtapaAtiva] = useState(0);
   const [modeloAtivo, setModeloAtivo] = useState(0);
   const [copiado, setCopiado] = useState(false);
@@ -361,10 +362,13 @@ export default function GuiaDoacaoInservivel() {
 
       {/* Cabeçalho */}
       <div>
-        <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
-          <Recycle className="text-orange-600" size={28} />
-          Doação de Material Inservível à APM
-        </h1>
+        <div className="flex items-start justify-between flex-wrap gap-3">
+          <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+            <Recycle className="text-orange-600" size={28} />
+            Doação de Material Inservível à APM
+          </h1>
+          {!publico && <LinkPublicoGuia guia="inservivel" />}
+        </div>
         <p className="text-slate-500 text-sm mt-1 max-w-3xl">
           Manual para gestores escolares sobre o arrolamento de material inservível e/ou excedente e sua doação à
           Associação de Pais e Mestres da própria escola, com base na Resolução SE 41/2000 e no fluxograma e nos
