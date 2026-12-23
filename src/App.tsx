@@ -13,9 +13,11 @@ import {
   School, Map, ShieldAlert, ChevronLeft, Flame, ChevronDown,
   Bell, MessageSquare, CheckCircle, ClipboardList,
   Wrench, Search, CalendarCheck, BarChart2, Megaphone, DoorOpen, ClipboardCheck, Target,
-  CalendarDays, FileSignature, Bot, HelpCircle, Stamp, Phone, Landmark, Award, UserCheck, CalendarRange, Recycle, Armchair, Mail, Video
+  CalendarDays, FileSignature, Bot, HelpCircle, Stamp, Phone, Landmark, Award, UserCheck, CalendarRange, Recycle, Armchair, Mail, Video, Palette
 } from 'lucide-react';
 import { AgendaUnificadaModal } from './components/AgendaUnificadaModal';
+import { useTemaSazonal, NeveNatal, LuzesNatal } from './components/TemaSazonal';
+import { TemaSistema } from './pages/TemaSistema';
 import { AlertaEscolaModal } from './components/AlertaEscolaModal';
 import { ImpactoOcorrenciasModal } from './components/ImpactoOcorrenciasModal';
 
@@ -273,6 +275,7 @@ const MENU_GROUPS: MenuGroup[] = [
       { id: 'usuarios', label: 'Gestão de Usuários', icon: <UserCog size={20} />, roles: ['regional_admin'] },
       { id: 'supervisores', label: 'Gestão de Supervisores', icon: <UserCheck size={20} className="text-indigo-500" />, roles: ['regional_admin'] },
       { id: 'chefes', label: 'Chefes', icon: <BookOpen size={20} />, roles: ['regional_admin'] },
+      { id: 'tema-sistema', label: 'Tema do Sistema', icon: <Palette size={20} className="text-pink-500" />, roles: ['regional_admin'] },
     ]
   },
    {
@@ -346,6 +349,7 @@ export default function App() {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [showAgenda, setShowAgenda] = useState(false);
+  const temaSazonal = useTemaSazonal();
 
   // Refs para o Capacitor acessar o estado atual sem precisar recriar o listener
   const currentPageRef = useRef(currentPage);
@@ -831,6 +835,7 @@ export default function App() {
       case 'cronograma-setor': return <CronogramaSetor />;
       case 'emails-enviados': return <EmailsEnviados />;
       case 'agendamento-teams': return <AgendamentoTeams />;
+      case 'tema-sistema': return <TemaSistema />;
       case 'sefisc': return <Sefisc />;
       case 'duvidas-escolas': return <DuvidasEscolas />;
       case 'regularizacao-imoveis': return <RegularizacaoImoveis />;
@@ -871,7 +876,7 @@ export default function App() {
     );
   }
 
-  if (!session) return <>{isHomolog && <HomologBanner />}<Login /></>;
+  if (!session) return <>{isHomolog && <HomologBanner />}{temaSazonal === 'natal' && <NeveNatal />}<Login /></>;
 
   const unreadCount = notifications.length;
 
@@ -895,17 +900,18 @@ export default function App() {
       <AlertaEscolaModal />
       <ImpactoOcorrenciasModal />
       {showAgenda && <AgendaUnificadaModal onClose={() => setShowAgenda(false)} />}
+      {temaSazonal === 'natal' && <NeveNatal />}
 
       <aside className={`fixed inset-y-0 left-0 z-50 bg-[#0B1120] text-white transform transition-all duration-300 ease-in-out flex flex-col shadow-2xl ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'} lg:relative lg:translate-x-0 print:hidden ${isCollapsed ? 'w-20' : 'w-72'}`}>
         <div className="h-20 flex items-center justify-between px-4 border-b border-slate-800/50 shrink-0">
           {!isCollapsed && (
             <div className="flex items-center gap-3 overflow-hidden">
               <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center shadow-lg shadow-blue-500/20 text-white flex-shrink-0">
-                <Building2 size={22} />
+                {temaSazonal === 'natal' ? <span className="text-2xl leading-none" aria-hidden="true">🎄</span> : <Building2 size={22} />}
               </div>
               <div className="flex flex-col min-w-0">
                 <h1 className="text-lg font-black tracking-tight leading-none truncate">SGE-GSU</h1>
-                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1 truncate">Intelligence II</p>
+                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1 truncate">{temaSazonal === 'natal' ? 'Boas Festas! ✨' : 'Intelligence II'}</p>
               </div>
             </div>
           )}
@@ -1040,7 +1046,8 @@ export default function App() {
       {isSidebarOpen && <div className="fixed inset-0 bg-slate-900/50 z-40 lg:hidden backdrop-blur-sm print:hidden" onClick={() => setIsSidebarOpen(false)} />}
 
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden altura-tela print:h-auto print:overflow-visible print:w-full print:block">
-        <header className="h-20 bg-white border-b border-slate-200 flex items-center justify-between px-6 lg:px-8 shrink-0 relative z-40 print:hidden shadow-sm">
+        <header className="tema-header h-20 bg-white border-b border-slate-200 flex items-center justify-between px-6 lg:px-8 shrink-0 relative z-40 print:hidden shadow-sm">
+          {temaSazonal === 'natal' && <LuzesNatal />}
 
           <div className="flex items-center gap-4">
             <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-2 hover:bg-slate-50 rounded-xl text-slate-500 lg:hidden">
