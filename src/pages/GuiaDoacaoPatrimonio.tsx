@@ -3,6 +3,7 @@ import {
   Stamp, AlertTriangle, ChevronDown, ChevronRight, FileText, ClipboardList,
   Users, Receipt, CheckCircle2, Landmark, BookOpen
 } from 'lucide-react';
+import { LinkPublicoGuia } from '../components/LinkPublicoGuia';
 
 type PathType = 'convenio' | 'terceiros';
 type ItemPath = 'both' | PathType;
@@ -291,7 +292,7 @@ const DOC_ICONS: Record<string, React.ReactNode> = {
   fde: <Landmark size={16} />,
 };
 
-export default function GuiaDoacaoPatrimonio() {
+export default function GuiaDoacaoPatrimonio({ publico = false }: { publico?: boolean }) {
   const [path, setPath] = useState<PathType>(() => {
     try { return (localStorage.getItem(PATH_KEY) as PathType) || 'convenio'; } catch { return 'convenio'; }
   });
@@ -354,6 +355,7 @@ export default function GuiaDoacaoPatrimonio() {
             45/2012 e Decreto nº 57.141/2011.
           </p>
         </div>
+        {!publico && <LinkPublicoGuia guia="permanente" />}
       </div>
 
       {/* Progresso */}

@@ -80,6 +80,7 @@ import PatrimonioSalas from './pages/PatrimonioSalas';
 import InserviveisUre from './pages/InserviveisUre';
 import GuiaDoacaoPatrimonio from './pages/GuiaDoacaoPatrimonio';
 import GuiaDoacaoInservivel from './pages/GuiaDoacaoInservivel';
+import { GuiaPublica, guiaPublicoDaUrl } from './pages/GuiaPublica';
 import AtendimentoPatrimonio from './pages/AtendimentoPatrimonio';
 import ReformaFunap from './pages/ReformaFunap';
 import MetricasAcesso from './pages/MetricasAcesso';
@@ -857,6 +858,9 @@ export default function App() {
 
   const isDuvidasPublicas = new URLSearchParams(window.location.search).get('duvidas') === '1';
   if (isDuvidasPublicas) return <FormularioDuvidas />;
+
+  const guiaPublico = guiaPublicoDaUrl();
+  if (guiaPublico) return <GuiaPublica guia={guiaPublico} />;
 
   if (loading) {
     return (
