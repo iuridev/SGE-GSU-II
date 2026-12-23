@@ -54,6 +54,7 @@ export const PAGE_LABELS: Record<string, string> = {
   'usuarios': 'Gestão de Usuários',
   'supervisores': 'Gestão de Supervisores',
   'chefes': 'Chefes',
+  'tema-sistema': 'Tema do Sistema',
   'almoxarifado': 'Almoxarifado',
   'entrada': 'Entrada no Prédio',
   'fiscalizacao': 'Contratos Gov',

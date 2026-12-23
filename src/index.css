@@ -2,6 +2,141 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================================
+   CORES PRINCIPAIS (tailwind.config.js lê estas variáveis)
+   Padrão = valores originais do Tailwind.
+   ============================================================ */
+:root {
+  --c-blue-50: 239 246 255;  --c-blue-100: 219 234 254; --c-blue-200: 191 219 254;
+  --c-blue-300: 147 197 253; --c-blue-400: 96 165 250;  --c-blue-500: 59 130 246;
+  --c-blue-600: 37 99 235;   --c-blue-700: 29 78 216;   --c-blue-800: 30 64 175;
+  --c-blue-900: 30 58 138;   --c-blue-950: 23 37 84;
+
+  --c-indigo-50: 238 242 255;  --c-indigo-100: 224 231 255; --c-indigo-200: 199 210 254;
+  --c-indigo-300: 165 180 252; --c-indigo-400: 129 140 248; --c-indigo-500: 99 102 241;
+  --c-indigo-600: 79 70 229;   --c-indigo-700: 67 56 202;   --c-indigo-800: 55 48 163;
+  --c-indigo-900: 49 46 129;   --c-indigo-950: 30 27 75;
+}
+
+/* ============================================================
+   TEMA DE NATAL — ativo quando <html data-tema="natal">
+   (período definido pelo regional_admin em "Tema do Sistema")
+   azul → vermelho natalino · índigo → verde pinheiro
+   ============================================================ */
+html[data-tema="natal"] {
+  --c-blue-50: 254 242 242;  --c-blue-100: 254 226 226; --c-blue-200: 254 202 202;
+  --c-blue-300: 252 165 165; --c-blue-400: 248 113 113; --c-blue-500: 220 38 38;
+  --c-blue-600: 185 28 28;   --c-blue-700: 153 27 27;   --c-blue-800: 127 29 29;
+  --c-blue-900: 99 21 21;    --c-blue-950: 69 10 10;
+
+  --c-indigo-50: 236 253 245;  --c-indigo-100: 209 250 229; --c-indigo-200: 167 243 208;
+  --c-indigo-300: 110 231 183; --c-indigo-400: 52 211 153;  --c-indigo-500: 16 150 105;
+  --c-indigo-600: 4 120 87;    --c-indigo-700: 6 95 70;     --c-indigo-800: 6 78 59;
+  --c-indigo-900: 6 60 45;     --c-indigo-950: 2 44 34;
+}
+
+@media screen {
+  /* Menu lateral verde-pinheiro com faixa dourada */
+  html[data-tema="natal"] .bg-\[\#0B1120\] {
+    background-color: #0c2a1c;
+  }
+  html[data-tema="natal"] aside.bg-\[\#0B1120\] {
+    background-image:
+      radial-gradient(circle at 20% 10%, rgba(255, 255, 255, 0.05) 0 2px, transparent 3px),
+      radial-gradient(circle at 70% 40%, rgba(255, 255, 255, 0.04) 0 2px, transparent 3px),
+      linear-gradient(180deg, #0f3323 0%, #0a2016 100%);
+    background-size: 120px 120px, 90px 90px, auto;
+    border-right: 3px solid #d4a72c;
+  }
+
+  /* Fundo das páginas levemente quente */
+  html[data-tema="natal"] .bg-\[\#f8fafc\] {
+    background-color: #fbf7f2;
+  }
+
+  /* Cabeçalho com faixa listrada (bengala doce) embaixo */
+  html[data-tema="natal"] .tema-header {
+    border-bottom-color: transparent;
+    background-image: repeating-linear-gradient(
+      -45deg, #b91c1c 0 10px, #ffffff 10px 20px
+    );
+    background-size: 100% 4px;
+    background-repeat: no-repeat;
+    background-position: bottom;
+    background-color: #ffffff;
+  }
+}
+
+/* Pisca-pisca do cabeçalho */
+.tema-luzes {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 18px;
+  display: flex;
+  justify-content: space-around;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+.tema-luzes::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 2px;
+  height: 2px;
+  background: #14532d;
+  opacity: 0.6;
+}
+.tema-luzes span {
+  position: relative;
+  top: 3px;
+  width: 7px;
+  height: 11px;
+  border-radius: 50%;
+  animation: tema-pisca 1.6s ease-in-out infinite;
+}
+.tema-luzes span:nth-child(4n + 1) { background: #ef4444; color: #ef4444; }
+.tema-luzes span:nth-child(4n + 2) { background: #facc15; color: #facc15; animation-delay: 0.4s; }
+.tema-luzes span:nth-child(4n + 3) { background: #22c55e; color: #22c55e; animation-delay: 0.8s; }
+.tema-luzes span:nth-child(4n + 4) { background: #3b82f6; color: #3b82f6; animation-delay: 1.2s; }
+@keyframes tema-pisca {
+  0%, 100% { opacity: 1; box-shadow: 0 0 6px 1px currentColor; }
+  50% { opacity: 0.35; box-shadow: none; }
+}
+
+/* Neve caindo (sobre tudo, sem bloquear cliques) */
+.tema-neve {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 60;
+}
+.tema-neve span {
+  position: absolute;
+  top: -12px;
+  color: #ffffff;
+  text-shadow: 0 0 3px rgba(100, 116, 139, 0.55);
+  animation-name: tema-cair;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  user-select: none;
+}
+@keyframes tema-cair {
+  0% { transform: translate3d(0, -12px, 0) rotate(0deg); }
+  50% { transform: translate3d(18px, 50vh, 0) rotate(180deg); }
+  100% { transform: translate3d(-8px, 102vh, 0) rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tema-neve { display: none; }
+  .tema-luzes span { animation: none; }
+}
+@media print {
+  .tema-neve, .tema-luzes { display: none !important; }
+}
+
 html,
 body {
   height: 100%;
