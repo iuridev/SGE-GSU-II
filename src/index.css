@@ -116,8 +116,8 @@ html[data-tema="natal"] {
 .tema-neve span {
   position: absolute;
   top: -12px;
-  color: #ffffff;
-  text-shadow: 0 0 3px rgba(100, 116, 139, 0.55);
+  color: #cbd5e1;
+  text-shadow: 0 0 2px rgba(148, 163, 184, 0.25);
   animation-name: tema-cair;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
@@ -125,7 +125,7 @@ html[data-tema="natal"] {
 }
 @keyframes tema-cair {
   0% { transform: translate3d(0, -12px, 0) rotate(0deg); }
-  50% { transform: translate3d(18px, 50vh, 0) rotate(180deg); }
+  50% { transform: translate3d(10px, 50vh, 0) rotate(180deg); }
   100% { transform: translate3d(-8px, 102vh, 0) rotate(360deg); }
 }
 

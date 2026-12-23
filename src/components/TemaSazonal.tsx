@@ -46,12 +46,13 @@ export function useTemaSazonal(): TemaSazonal | null {
 
 export function NeveNatal() {
   const flocos = useMemo(
-    () => Array.from({ length: 36 }, (_, i) => ({
+    // Poucos, pequenos, lentos e translúcidos: decoração sem atrapalhar a leitura.
+    () => Array.from({ length: 16 }, (_, i) => ({
       left: Math.random() * 100,
-      size: 8 + Math.random() * 12,
-      duracao: 9 + Math.random() * 12,
-      atraso: -Math.random() * 20,
-      opacidade: 0.5 + Math.random() * 0.5,
+      size: 6 + Math.random() * 6,
+      duracao: 18 + Math.random() * 14,
+      atraso: -Math.random() * 30,
+      opacidade: 0.2 + Math.random() * 0.25,
       char: i % 3 === 0 ? '❅' : '❄',
     })),
     [],
